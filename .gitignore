@@ -1,0 +1,30 @@
+# Binaries and build artifacts
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.html
+
+# Local environment and secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Local runtime data (uploads, volumes)
+/.data/
+/tmp/
+
+# Go workspace
+go.work
+go.work.sum
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
