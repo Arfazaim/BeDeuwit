@@ -1,0 +1,8 @@
+BRImo
+Transaksi Berhasil
+Tanggal : 25 Des 2026, 20:45:00 WIB
+Sumber Dana : NASABAH CONTOH
+Tujuan : APOTEK SEHAT SENTOSA
+Nominal : Rp 85.000
+Biaya Admin : Rp 0
+Total Pembayaran : Rp 85.000

@@ -1,0 +1,8 @@
+Livin' by Mandiri
+Transfer Berhasil!
+17 Agu 2026 09:15:00 WIB
+Pengirim : PENGGUNA CONTOH
+Penerima : TOKO BUKU MERDEKA
+Nominal Transfer : Rp 250.500
+Biaya Admin : Rp 0
+Total Transaksi : Rp 250.500

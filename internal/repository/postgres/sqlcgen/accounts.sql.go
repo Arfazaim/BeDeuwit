@@ -136,6 +136,37 @@ func (q *Queries) GetAccountByID(ctx context.Context, arg GetAccountByIDParams) 
 	return i, err
 }
 
+const getAccountByIDForUpdate = `-- name: GetAccountByIDForUpdate :one
+SELECT id, user_id, name, type, currency, opening_balance, balance, is_archived, created_at, updated_at
+FROM accounts
+WHERE id = $1
+  AND user_id = $2
+FOR UPDATE
+`
+
+type GetAccountByIDForUpdateParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) GetAccountByIDForUpdate(ctx context.Context, arg GetAccountByIDForUpdateParams) (Account, error) {
+	row := q.db.QueryRow(ctx, getAccountByIDForUpdate, arg.ID, arg.UserID)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.Type,
+		&i.Currency,
+		&i.OpeningBalance,
+		&i.Balance,
+		&i.IsArchived,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listAccountsByUser = `-- name: ListAccountsByUser :many
 SELECT id, user_id, name, type, currency, opening_balance, balance, is_archived, created_at, updated_at
 FROM accounts
@@ -180,6 +211,46 @@ func (q *Queries) ListAccountsByUser(ctx context.Context, arg ListAccountsByUser
 	return items, nil
 }
 
+const reconcileAccountBalance = `-- name: ReconcileAccountBalance :one
+SELECT
+  a.balance AS stored_balance,
+  (a.opening_balance + COALESCE(
+    SUM(
+      CASE
+        WHEN t.type IN ('income', 'transfer_in') THEN t.amount
+        WHEN t.type IN ('expense', 'transfer_out') THEN -t.amount
+        ELSE 0
+      END
+    ),
+    0
+  ))::numeric(18,2) AS expected_balance
+FROM accounts AS a
+LEFT JOIN transactions AS t
+  ON t.account_id = a.id
+ AND t.user_id = a.user_id
+ AND t.deleted_at IS NULL
+WHERE a.id = $1
+  AND a.user_id = $2
+GROUP BY a.id, a.balance, a.opening_balance
+`
+
+type ReconcileAccountBalanceParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type ReconcileAccountBalanceRow struct {
+	StoredBalance   decimal.Decimal
+	ExpectedBalance decimal.Decimal
+}
+
+func (q *Queries) ReconcileAccountBalance(ctx context.Context, arg ReconcileAccountBalanceParams) (ReconcileAccountBalanceRow, error) {
+	row := q.db.QueryRow(ctx, reconcileAccountBalance, arg.ID, arg.UserID)
+	var i ReconcileAccountBalanceRow
+	err := row.Scan(&i.StoredBalance, &i.ExpectedBalance)
+	return i, err
+}
+
 const updateAccount = `-- name: UpdateAccount :one
 UPDATE accounts
 SET name = $1,
@@ -205,6 +276,45 @@ func (q *Queries) UpdateAccount(ctx context.Context, arg UpdateAccountParams) (A
 		arg.Name,
 		arg.AccountType,
 		arg.IsArchived,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.UserID,
+	)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.Type,
+		&i.Currency,
+		&i.OpeningBalance,
+		&i.Balance,
+		&i.IsArchived,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateAccountBalance = `-- name: UpdateAccountBalance :one
+UPDATE accounts
+SET balance = $1,
+    updated_at = $2
+WHERE id = $3
+  AND user_id = $4
+RETURNING id, user_id, name, type, currency, opening_balance, balance, is_archived, created_at, updated_at
+`
+
+type UpdateAccountBalanceParams struct {
+	Balance   decimal.Decimal
+	UpdatedAt time.Time
+	ID        uuid.UUID
+	UserID    uuid.UUID
+}
+
+func (q *Queries) UpdateAccountBalance(ctx context.Context, arg UpdateAccountBalanceParams) (Account, error) {
+	row := q.db.QueryRow(ctx, updateAccountBalance,
+		arg.Balance,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.UserID,

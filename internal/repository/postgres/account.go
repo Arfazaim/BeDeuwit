@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 
 	"github.com/ilota/beduwit-api/internal/entity"
 	"github.com/ilota/beduwit-api/internal/platform/database"
@@ -85,6 +86,21 @@ func (r *AccountRepository) GetByID(ctx context.Context, id, userID uuid.UUID) (
 	return toEntityAccount(row), nil
 }
 
+// GetByIDForUpdate acquires a row-level FOR UPDATE lock on an account owned by userID inside an active transaction.
+func (r *AccountRepository) GetByIDForUpdate(ctx context.Context, id, userID uuid.UUID) (entity.Account, error) {
+	row, err := r.queries(ctx).GetAccountByIDForUpdate(ctx, sqlcgen.GetAccountByIDForUpdateParams{
+		ID:     id,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return entity.Account{}, fmt.Errorf("lock account by id: %w", entity.ErrNotFound)
+		}
+		return entity.Account{}, fmt.Errorf("lock account by id: %w", err)
+	}
+	return toEntityAccount(row), nil
+}
+
 // Update updates mutable fields of an account scoped strictly to userID.
 func (r *AccountRepository) Update(ctx context.Context, acc entity.Account) (entity.Account, error) {
 	row, err := r.queries(ctx).UpdateAccount(ctx, sqlcgen.UpdateAccountParams{
@@ -108,6 +124,23 @@ func (r *AccountRepository) Update(ctx context.Context, acc entity.Account) (ent
 	return toEntityAccount(row), nil
 }
 
+// UpdateBalance updates the balance of a locked account row scoped strictly to userID.
+func (r *AccountRepository) UpdateBalance(ctx context.Context, id, userID uuid.UUID, balance decimal.Decimal, updatedAt time.Time) (entity.Account, error) {
+	row, err := r.queries(ctx).UpdateAccountBalance(ctx, sqlcgen.UpdateAccountBalanceParams{
+		Balance:   balance,
+		UpdatedAt: updatedAt,
+		ID:        id,
+		UserID:    userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return entity.Account{}, fmt.Errorf("update account balance: %w", entity.ErrNotFound)
+		}
+		return entity.Account{}, fmt.Errorf("update account balance: %w", err)
+	}
+	return toEntityAccount(row), nil
+}
+
 // Archive marks an account belonging to userID as archived.
 func (r *AccountRepository) Archive(ctx context.Context, id, userID uuid.UUID, updatedAt time.Time) (entity.Account, error) {
 	row, err := r.queries(ctx).ArchiveAccount(ctx, sqlcgen.ArchiveAccountParams{
@@ -122,6 +155,24 @@ func (r *AccountRepository) Archive(ctx context.Context, id, userID uuid.UUID, u
 		return entity.Account{}, fmt.Errorf("archive account: %w", err)
 	}
 	return toEntityAccount(row), nil
+}
+
+// ReconcileBalance computes stored vs expected balance (opening_balance + sum(active transactions)) per AGENTS.md §5.9.
+func (r *AccountRepository) ReconcileBalance(ctx context.Context, id, userID uuid.UUID) (entity.BalanceReconciliation, error) {
+	row, err := r.queries(ctx).ReconcileAccountBalance(ctx, sqlcgen.ReconcileAccountBalanceParams{
+		ID:     id,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return entity.BalanceReconciliation{}, fmt.Errorf("reconcile account balance: %w", entity.ErrNotFound)
+		}
+		return entity.BalanceReconciliation{}, fmt.Errorf("reconcile account balance: %w", err)
+	}
+	return entity.BalanceReconciliation{
+		StoredBalance:   row.StoredBalance,
+		ExpectedBalance: row.ExpectedBalance,
+	}, nil
 }
 
 func toEntityAccount(row sqlcgen.Account) entity.Account {

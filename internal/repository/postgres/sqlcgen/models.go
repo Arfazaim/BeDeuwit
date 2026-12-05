@@ -35,6 +35,31 @@ type Category struct {
 	UpdatedAt time.Time
 }
 
+type MerchantRule struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	MerchantPattern string
+	CategoryID      uuid.UUID
+	HitCount        int32
+	UpdatedAt       time.Time
+}
+
+type Receipt struct {
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	StorageKey   string
+	ImageSha256  string
+	MimeType     string
+	SizeBytes    int64
+	Status       string
+	Extractor    *string
+	RawText      *string
+	Parsed       []byte
+	ErrorMessage *string
+	CreatedAt    time.Time
+	ExpiresAt    *time.Time
+}
+
 type RefreshToken struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
@@ -44,6 +69,25 @@ type RefreshToken struct {
 	RevokedAt *time.Time
 	UserAgent *string
 	CreatedAt time.Time
+}
+
+type Transaction struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	AccountID      uuid.UUID
+	CategoryID     *uuid.UUID
+	Type           string
+	Amount         decimal.Decimal
+	OccurredAt     time.Time
+	Merchant       *string
+	Note           *string
+	Source         string
+	ReceiptID      *uuid.UUID
+	TransferID     *uuid.UUID
+	IdempotencyKey *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      *time.Time
 }
 
 type User struct {

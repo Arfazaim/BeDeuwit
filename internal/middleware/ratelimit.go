@@ -140,3 +140,24 @@ func peekNormalizedEmail(c *gin.Context) (string, bool) {
 	}
 	return strings.ToLower(strings.TrimSpace(probe.Email)), true
 }
+
+// UserRateLimit enforces per-authenticated-user rate limits on expensive endpoints such as /receipts/scan.
+func UserRateLimit(limiter *KeyRateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if limiter == nil {
+			c.Next()
+			return
+		}
+		userID, ok := handler.AuthenticatedUserID(c)
+		if !ok {
+			handler.RespondError(c, apperror.Unauthenticated("Authentication required"))
+			return
+		}
+		if allowed, retrySec := limiter.Allow("user:" + userID.String()); !allowed {
+			c.Header("Retry-After", strconv.Itoa(retrySec))
+			handler.RespondError(c, apperror.RateLimited("Scan rate limit exceeded, please try again shortly"))
+			return
+		}
+		c.Next()
+	}
+}

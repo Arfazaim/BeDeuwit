@@ -16,6 +16,10 @@ import (
 
 	"github.com/ilota/beduwit-api/internal/auth"
 	"github.com/ilota/beduwit-api/internal/config"
+	"github.com/ilota/beduwit-api/internal/extractor"
+	"github.com/ilota/beduwit-api/internal/extractor/llm"
+	"github.com/ilota/beduwit-api/internal/extractor/ocr"
+	"github.com/ilota/beduwit-api/internal/extractor/parser"
 	"github.com/ilota/beduwit-api/internal/handler"
 	"github.com/ilota/beduwit-api/internal/middleware"
 	"github.com/ilota/beduwit-api/internal/platform/clock"
@@ -24,6 +28,7 @@ import (
 	"github.com/ilota/beduwit-api/internal/repository/postgres"
 	"github.com/ilota/beduwit-api/internal/router"
 	"github.com/ilota/beduwit-api/internal/service"
+	"github.com/ilota/beduwit-api/internal/storage"
 )
 
 const (
@@ -36,7 +41,8 @@ const (
 
 	authIPRateLimitPerMin    = 20
 	authEmailRateLimitPerMin = 5
-	authRateLimitWindow      = time.Minute
+	scanUserRateLimitPerMin  = 10
+	rateLimitWindow          = time.Minute
 )
 
 func main() {
@@ -67,6 +73,11 @@ func run() error {
 	}
 	defer pool.Close()
 
+	objStorage, err := initObjectStorage(cfg)
+	if err != nil {
+		return fmt.Errorf("init object storage: %w", err)
+	}
+
 	sysClock := clock.NewSystemClock()
 	txMgr := database.NewTxManager(pool)
 
@@ -84,6 +95,18 @@ func run() error {
 	refreshRepo := postgres.NewRefreshTokenRepository(pool)
 	accountRepo := postgres.NewAccountRepository(pool)
 	categoryRepo := postgres.NewCategoryRepository(pool)
+	transactionRepo := postgres.NewTransactionRepository(pool)
+	receiptRepo := postgres.NewReceiptRepository(pool)
+	merchantRuleRepo := postgres.NewMerchantRuleRepository(pool)
+
+	extractPipeline := extractor.NewPipeline(
+		ocr.NewEngine(cfg.OCRProvider),
+		parser.NewRegistry(),
+		llm.NewFallbackExtractor(llm.Config{
+			Provider: cfg.LLMProvider,
+			APIKey:   cfg.LLMAPIKey,
+		}),
+	)
 
 	authSvc := service.NewAuthService(service.AuthServiceDeps{
 		TxMgr:         txMgr,
@@ -97,9 +120,29 @@ func run() error {
 	})
 	accountSvc := service.NewAccountService(accountRepo, sysClock)
 	categorySvc := service.NewCategoryService(categoryRepo, sysClock)
+	transactionSvc := service.NewTransactionService(service.TransactionServiceDeps{
+		TxMgr:         txMgr,
+		Accounts:      accountRepo,
+		Categories:    categoryRepo,
+		Transactions:  transactionRepo,
+		Receipts:      receiptRepo,
+		MerchantRules: merchantRuleRepo,
+		Clock:         sysClock,
+	})
+	receiptSvc := service.NewReceiptService(service.ReceiptServiceDeps{
+		Sanitizer:     storage.NewImageSanitizer(),
+		Storage:       objStorage,
+		Extractor:     extractPipeline,
+		Receipts:      receiptRepo,
+		MerchantRules: merchantRuleRepo,
+		Categories:    categoryRepo,
+		Clock:         sysClock,
+		ReceiptTTL:    cfg.ReceiptTTL(),
+	})
 
-	ipLimiter := middleware.NewKeyRateLimiter(authIPRateLimitPerMin, authRateLimitWindow, sysClock.Now)
-	emailLimiter := middleware.NewKeyRateLimiter(authEmailRateLimitPerMin, authRateLimitWindow, sysClock.Now)
+	ipLimiter := middleware.NewKeyRateLimiter(authIPRateLimitPerMin, rateLimitWindow, sysClock.Now)
+	emailLimiter := middleware.NewKeyRateLimiter(authEmailRateLimitPerMin, rateLimitWindow, sysClock.Now)
+	scanLimiter := middleware.NewKeyRateLimiter(scanUserRateLimitPerMin, rateLimitWindow, sysClock.Now)
 
 	engine := router.New(router.Deps{
 		Logger:             log,
@@ -109,8 +152,11 @@ func run() error {
 		AuthHandler:        handler.NewAuthHandler(authSvc),
 		AccountHandler:     handler.NewAccountHandler(accountSvc),
 		CategoryHandler:    handler.NewCategoryHandler(categorySvc),
+		TransactionHandler: handler.NewTransactionHandler(transactionSvc),
+		ReceiptHandler:     handler.NewReceiptHandler(receiptSvc, cfg.MaxUploadBytes()),
 		TokenVerifier:      jwtMgr,
 		AuthRateLimiter:    middleware.AuthRateLimit(ipLimiter, emailLimiter),
+		ScanRateLimiter:    middleware.UserRateLimit(scanLimiter),
 	})
 
 	srv := &http.Server{
@@ -150,4 +196,20 @@ func run() error {
 
 	log.Info("server stopped cleanly")
 	return nil
+}
+
+func initObjectStorage(cfg config.Config) (service.ReceiptObjectStorage, error) {
+	switch cfg.StorageDriver {
+	case config.StorageLocal:
+		return storage.NewLocalStorage(cfg.StorageLocalDir)
+	case config.StorageS3:
+		return storage.NewS3Storage(storage.S3Config{
+			Endpoint:  cfg.S3Endpoint,
+			Bucket:    cfg.S3Bucket,
+			AccessKey: cfg.S3AccessKey,
+			SecretKey: cfg.S3SecretKey,
+		})
+	default:
+		return nil, fmt.Errorf("unsupported storage driver %q", cfg.StorageDriver)
+	}
 }

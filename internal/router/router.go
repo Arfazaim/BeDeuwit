@@ -15,17 +15,23 @@ import (
 // DefaultMaxJSONBodyBytes is the default request body limit (1 MiB) for non-upload routes.
 const DefaultMaxJSONBodyBytes int64 = 1 << 20
 
+const receiptScanRoutePath = "/api/v1/receipts/scan"
+
 // Deps groups dependencies required to build the HTTP router.
 type Deps struct {
 	Logger             *slog.Logger
 	CORSAllowedOrigins []string
+	TrustedProxies     []string
 	MaxBodyBytes       int64
 	HealthHandler      *handler.HealthHandler
 	AuthHandler        *handler.AuthHandler
 	AccountHandler     *handler.AccountHandler
 	CategoryHandler    *handler.CategoryHandler
+	TransactionHandler *handler.TransactionHandler
+	ReceiptHandler     *handler.ReceiptHandler
 	TokenVerifier      middleware.AccessTokenVerifier
 	AuthRateLimiter    gin.HandlerFunc
+	ScanRateLimiter    gin.HandlerFunc
 }
 
 // New constructs a Gin engine configured with global middleware and registered routes.
@@ -41,6 +47,8 @@ func New(deps Deps) *gin.Engine {
 	}
 
 	r := gin.New()
+	// Trust no forwarding headers by default so X-Forwarded-For cannot spoof client IPs.
+	_ = r.SetTrustedProxies(deps.TrustedProxies)
 
 	r.Use(
 		middleware.RequestID(),
@@ -48,7 +56,7 @@ func New(deps Deps) *gin.Engine {
 		middleware.Recover(log),
 		middleware.SecureHeaders(),
 		middleware.CORS(deps.CORSAllowedOrigins),
-		middleware.BodyLimit(maxBody),
+		middleware.BodyLimit(maxBody, receiptScanRoutePath),
 	)
 
 	r.NoRoute(func(c *gin.Context) {
@@ -91,6 +99,22 @@ func New(deps Deps) *gin.Engine {
 		protected.POST("/categories", deps.CategoryHandler.Create)
 		protected.PATCH("/categories/:id", deps.CategoryHandler.Update)
 		protected.DELETE("/categories/:id", deps.CategoryHandler.Delete)
+	}
+	if deps.TransactionHandler != nil {
+		protected.GET("/transactions", deps.TransactionHandler.List)
+		protected.POST("/transactions", deps.TransactionHandler.Create)
+		protected.GET("/transactions/:id", deps.TransactionHandler.GetByID)
+		protected.PATCH("/transactions/:id", deps.TransactionHandler.Update)
+		protected.DELETE("/transactions/:id", deps.TransactionHandler.Delete)
+		protected.POST("/transfers", deps.TransactionHandler.CreateTransfer)
+	}
+	if deps.ReceiptHandler != nil {
+		if deps.ScanRateLimiter != nil {
+			protected.POST("/receipts/scan", deps.ScanRateLimiter, deps.ReceiptHandler.Scan)
+		} else {
+			protected.POST("/receipts/scan", deps.ReceiptHandler.Scan)
+		}
+		protected.GET("/receipts/:id", deps.ReceiptHandler.GetByID)
 	}
 
 	return r

@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: BeDuwit API
   description: Personal money-tracking & receipt scanner backend API.
-  version: 0.3.0
+  version: 0.5.0
   license:
     name: Proprietary
     url: https://beduwit.id/license
@@ -470,6 +470,315 @@ paths:
           $ref: "#/components/responses/NotFoundError"
         "409":
           $ref: "#/components/responses/ConflictError"
+  /api/v1/transactions:
+    get:
+      summary: List user transactions with cursor pagination and filters
+      operationId: listTransactions
+      security:
+        - BearerAuth: []
+      tags:
+        - Transactions
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: account_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: category_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TransactionType"
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: Paginated list of transactions
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionListEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+    post:
+      summary: Create an income or expense transaction
+      operationId: createTransaction
+      security:
+        - BearerAuth: []
+      tags:
+        - Transactions
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTransactionRequest"
+      responses:
+        "200":
+          description: Idempotent replay of an already-recorded transaction
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "201":
+          description: Transaction created and account balance updated
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+  /api/v1/transactions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceID"
+    get:
+      summary: Read a single transaction by ID
+      operationId: getTransaction
+      security:
+        - BearerAuth: []
+      tags:
+        - Transactions
+      responses:
+        "200":
+          description: Transaction details
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    patch:
+      summary: Update a transaction (or both legs of a transfer) and recompute balances
+      operationId: updateTransaction
+      security:
+        - BearerAuth: []
+      tags:
+        - Transactions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTransactionRequest"
+      responses:
+        "200":
+          description: Transaction updated
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+    delete:
+      summary: Soft-delete a transaction (or both legs of a transfer) and reverse balances
+      operationId: deleteTransaction
+      security:
+        - BearerAuth: []
+      tags:
+        - Transactions
+      responses:
+        "200":
+          description: Transaction soft-deleted
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusEnvelope"
+              example:
+                data:
+                  status: deleted
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+  /api/v1/transfers:
+    post:
+      summary: Transfer money atomically between two accounts
+      operationId: createTransfer
+      security:
+        - BearerAuth: []
+      tags:
+        - Transfers
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTransferRequest"
+      responses:
+        "200":
+          description: Idempotent replay of an already-recorded transfer
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferEnvelope"
+        "201":
+          description: Transfer created (both out and in legs)
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+  /api/v1/receipts/scan:
+    post:
+      summary: Upload a receipt or transfer proof image and return an extracted draft
+      operationId: scanReceipt
+      security:
+        - BearerAuth: []
+      tags:
+        - Receipts
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - image
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: Receipt image (image/jpeg, image/png, or image/webp)
+                ocr_text:
+                  type: string
+                  description: Optional on-device OCR text extracted by the mobile client
+      responses:
+        "200":
+          description: Extracted receipt draft (not recorded as a transaction until confirmed)
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ReceiptUnprocessableError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+  /api/v1/receipts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ResourceID"
+    get:
+      summary: Read a previously scanned receipt draft by ID
+      operationId: getReceipt
+      security:
+        - BearerAuth: []
+      tags:
+        - Receipts
+      responses:
+        "200":
+          description: Scanned receipt record
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
 components:
   securitySchemes:
     BearerAuth:
@@ -484,6 +793,14 @@ components:
       schema:
         type: string
         format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Optional client-generated key to guarantee idempotent money creation.
+      schema:
+        type: string
+        maxLength: 128
   headers:
     XRequestID:
       description: Unique request correlation identifier.
@@ -544,6 +861,24 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    PayloadTooLargeError:
+      description: Uploaded payload exceeds maximum allowed size
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ReceiptUnprocessableError:
+      description: Uploaded image could not be parsed as a readable receipt
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
     MoneyAmount:
       type: string
@@ -561,6 +896,334 @@ components:
       enum:
         - income
         - expense
+    DirectTransactionType:
+      type: string
+      enum:
+        - income
+        - expense
+    TransactionType:
+      type: string
+      enum:
+        - income
+        - expense
+        - transfer_in
+        - transfer_out
+    TransactionSource:
+      type: string
+      enum:
+        - manual
+        - share
+        - camera
+    CreateTransactionRequest:
+      type: object
+      required:
+        - account_id
+        - type
+        - amount
+        - occurred_at
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
+        receipt_id:
+          type: string
+          format: uuid
+          nullable: true
+        type:
+          $ref: "#/components/schemas/DirectTransactionType"
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        occurred_at:
+          type: string
+          format: date-time
+        merchant:
+          type: string
+          nullable: true
+          maxLength: 200
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
+        source:
+          $ref: "#/components/schemas/TransactionSource"
+    UpdateTransactionRequest:
+      type: object
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
+        type:
+          $ref: "#/components/schemas/DirectTransactionType"
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        occurred_at:
+          type: string
+          format: date-time
+        merchant:
+          type: string
+          nullable: true
+          maxLength: 200
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
+    CreateTransferRequest:
+      type: object
+      required:
+        - from_account_id
+        - to_account_id
+        - amount
+        - occurred_at
+      properties:
+        from_account_id:
+          type: string
+          format: uuid
+        to_account_id:
+          type: string
+          format: uuid
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        occurred_at:
+          type: string
+          format: date-time
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
+    TransactionResponse:
+      type: object
+      required:
+        - id
+        - account_id
+        - category_id
+        - type
+        - amount
+        - occurred_at
+        - merchant
+        - note
+        - source
+        - receipt_id
+        - transfer_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+          format: uuid
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
+        type:
+          $ref: "#/components/schemas/TransactionType"
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        occurred_at:
+          type: string
+          format: date-time
+        merchant:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        source:
+          $ref: "#/components/schemas/TransactionSource"
+        receipt_id:
+          type: string
+          format: uuid
+          nullable: true
+        transfer_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TransferResponse:
+      type: object
+      required:
+        - transfer_id
+        - out_leg
+        - in_leg
+      properties:
+        transfer_id:
+          type: string
+          format: uuid
+        out_leg:
+          $ref: "#/components/schemas/TransactionResponse"
+        in_leg:
+          $ref: "#/components/schemas/TransactionResponse"
+    CursorMeta:
+      type: object
+      required:
+        - next_cursor
+      properties:
+        next_cursor:
+          type: string
+          nullable: true
+    TransactionEnvelope:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/TransactionResponse"
+    TransactionListEnvelope:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/TransactionResponse"
+        meta:
+          $ref: "#/components/schemas/CursorMeta"
+    TransferEnvelope:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/TransferResponse"
+    ReceiptProvider:
+      type: string
+      enum:
+        - bca
+        - mandiri
+        - bri
+        - gopay
+        - ovo
+        - merchant
+        - unknown
+    ReceiptStatus:
+      type: string
+      enum:
+        - processing
+        - processed
+        - failed
+        - confirmed
+        - expired
+    StringFieldConfidence:
+      type: object
+      required:
+        - value
+        - confidence
+      properties:
+        value:
+          type: string
+          nullable: true
+        confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+    DateTimeFieldConfidence:
+      type: object
+      required:
+        - value
+        - confidence
+      properties:
+        value:
+          type: string
+          format: date-time
+          nullable: true
+        confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+    UUIDFieldConfidence:
+      type: object
+      required:
+        - value
+        - confidence
+      properties:
+        value:
+          type: string
+          format: uuid
+          nullable: true
+        confidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+    ReceiptDraftResponse:
+      type: object
+      required:
+        - provider
+        - amount
+        - occurred_at
+        - merchant
+        - suggested_category
+        - warnings
+      properties:
+        provider:
+          $ref: "#/components/schemas/ReceiptProvider"
+        amount:
+          $ref: "#/components/schemas/StringFieldConfidence"
+        occurred_at:
+          $ref: "#/components/schemas/DateTimeFieldConfidence"
+        merchant:
+          $ref: "#/components/schemas/StringFieldConfidence"
+        suggested_category:
+          $ref: "#/components/schemas/UUIDFieldConfidence"
+        warnings:
+          type: array
+          items:
+            type: string
+    ReceiptResponse:
+      type: object
+      required:
+        - receipt_id
+        - status
+        - draft
+        - warnings
+        - created_at
+        - expires_at
+      properties:
+        receipt_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/ReceiptStatus"
+        draft:
+          $ref: "#/components/schemas/ReceiptDraftResponse"
+          nullable: true
+        warnings:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+    ReceiptEnvelope:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/ReceiptResponse"
     CreateAccountRequest:
       type: object
       required:

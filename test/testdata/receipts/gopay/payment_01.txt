@@ -1,0 +1,6 @@
+GoPay
+Pembayaran Berhasil
+02 Mei 2026 08:10 WIB
+Bayar ke : KOPI KENANGAN SUDIRMAN
+Metode Pembayaran : Saldo GoPay
+Total Pembayaran : Rp 32.000
