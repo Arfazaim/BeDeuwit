@@ -29,6 +29,7 @@ type Deps struct {
 	CategoryHandler    *handler.CategoryHandler
 	TransactionHandler *handler.TransactionHandler
 	ReceiptHandler     *handler.ReceiptHandler
+	ReportHandler      *handler.ReportHandler
 	TokenVerifier      middleware.AccessTokenVerifier
 	AuthRateLimiter    gin.HandlerFunc
 	ScanRateLimiter    gin.HandlerFunc
@@ -115,6 +116,9 @@ func New(deps Deps) *gin.Engine {
 			protected.POST("/receipts/scan", deps.ReceiptHandler.Scan)
 		}
 		protected.GET("/receipts/:id", deps.ReceiptHandler.GetByID)
+	}
+	if deps.ReportHandler != nil {
+		protected.GET("/reports/summary", deps.ReportHandler.Summary)
 	}
 
 	return r

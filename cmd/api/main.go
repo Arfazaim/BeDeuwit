@@ -98,6 +98,7 @@ func run() error {
 	transactionRepo := postgres.NewTransactionRepository(pool)
 	receiptRepo := postgres.NewReceiptRepository(pool)
 	merchantRuleRepo := postgres.NewMerchantRuleRepository(pool)
+	reportRepo := postgres.NewReportRepository(pool)
 
 	extractPipeline := extractor.NewPipeline(
 		ocr.NewEngine(cfg.OCRProvider),
@@ -139,6 +140,7 @@ func run() error {
 		Clock:         sysClock,
 		ReceiptTTL:    cfg.ReceiptTTL(),
 	})
+	reportSvc := service.NewReportService(reportRepo, sysClock)
 
 	ipLimiter := middleware.NewKeyRateLimiter(authIPRateLimitPerMin, rateLimitWindow, sysClock.Now)
 	emailLimiter := middleware.NewKeyRateLimiter(authEmailRateLimitPerMin, rateLimitWindow, sysClock.Now)
@@ -154,6 +156,7 @@ func run() error {
 		CategoryHandler:    handler.NewCategoryHandler(categorySvc),
 		TransactionHandler: handler.NewTransactionHandler(transactionSvc),
 		ReceiptHandler:     handler.NewReceiptHandler(receiptSvc, cfg.MaxUploadBytes()),
+		ReportHandler:      handler.NewReportHandler(reportSvc),
 		TokenVerifier:      jwtMgr,
 		AuthRateLimiter:    middleware.AuthRateLimit(ipLimiter, emailLimiter),
 		ScanRateLimiter:    middleware.UserRateLimit(scanLimiter),

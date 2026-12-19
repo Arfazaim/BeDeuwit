@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: BeDuwit API
   description: Personal money-tracking & receipt scanner backend API.
-  version: 0.5.0
+  version: 0.6.0
   license:
     name: Proprietary
     url: https://beduwit.id/license
@@ -779,6 +779,52 @@ paths:
           $ref: "#/components/responses/UnauthenticatedError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+  /api/v1/reports/summary:
+    get:
+      summary: Get income, expense, net cashflow, and breakdowns per category and account
+      operationId: getReportSummary
+      security:
+        - BearerAuth: []
+      tags:
+        - Reports
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: Inclusive start timestamp in RFC 3339 format. Defaults to start of current WIB month when both from and to are omitted.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Inclusive end timestamp in RFC 3339 format. Defaults to end of current WIB month when both from and to are omitted.
+          schema:
+            type: string
+            format: date-time
+        - name: currency
+          in: query
+          required: false
+          description: 3-letter uppercase ISO currency code to aggregate (defaults to IDR).
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 3
+            default: IDR
+      responses:
+        "200":
+          description: Financial summary excluding transfer legs and soft-deleted transactions
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportSummaryEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
 components:
   securitySchemes:
     BearerAuth:
@@ -1224,6 +1270,129 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/ReceiptResponse"
+    ReportPeriodResponse:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+          format: date-time
+          nullable: true
+        to:
+          type: string
+          format: date-time
+          nullable: true
+    CategorySummaryResponse:
+      type: object
+      required:
+        - category_id
+        - category_name
+        - icon
+        - color
+        - type
+        - total
+        - transaction_count
+      properties:
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
+        category_name:
+          type: string
+          nullable: true
+        icon:
+          type: string
+          nullable: true
+        color:
+          type: string
+          nullable: true
+        type:
+          $ref: "#/components/schemas/DirectTransactionType"
+        total:
+          $ref: "#/components/schemas/MoneyAmount"
+        transaction_count:
+          type: integer
+          format: int64
+    AccountSummaryResponse:
+      type: object
+      required:
+        - account_id
+        - account_name
+        - account_type
+        - currency
+        - balance
+        - is_archived
+        - total_income
+        - total_expense
+        - net
+        - transaction_count
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        account_name:
+          type: string
+        account_type:
+          $ref: "#/components/schemas/AccountType"
+        currency:
+          type: string
+          example: IDR
+        balance:
+          $ref: "#/components/schemas/MoneyAmount"
+        is_archived:
+          type: boolean
+        total_income:
+          $ref: "#/components/schemas/MoneyAmount"
+        total_expense:
+          $ref: "#/components/schemas/MoneyAmount"
+        net:
+          $ref: "#/components/schemas/MoneyAmount"
+        transaction_count:
+          type: integer
+          format: int64
+    ReportSummaryResponse:
+      type: object
+      required:
+        - period
+        - currency
+        - total_income
+        - total_expense
+        - net
+        - transaction_count
+        - by_category
+        - by_account
+      properties:
+        period:
+          $ref: "#/components/schemas/ReportPeriodResponse"
+        currency:
+          type: string
+          example: IDR
+        total_income:
+          $ref: "#/components/schemas/MoneyAmount"
+        total_expense:
+          $ref: "#/components/schemas/MoneyAmount"
+        net:
+          $ref: "#/components/schemas/MoneyAmount"
+        transaction_count:
+          type: integer
+          format: int64
+        by_category:
+          type: array
+          items:
+            $ref: "#/components/schemas/CategorySummaryResponse"
+        by_account:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountSummaryResponse"
+    ReportSummaryEnvelope:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/ReportSummaryResponse"
     CreateAccountRequest:
       type: object
       required:
