@@ -145,6 +145,10 @@ func TestLoadFrom_ValidationErrors(t *testing.T) {
 			mutate: func(e map[string]string) { e["OCR_PROVIDER"] = "magic" },
 		},
 		{
+			name:   "unimplemented OCR_PROVIDER cloud rejected",
+			mutate: func(e map[string]string) { e["OCR_PROVIDER"] = "cloud" },
+		},
+		{
 			name:   "excessive MAX_UPLOAD_MB",
 			mutate: func(e map[string]string) { e["MAX_UPLOAD_MB"] = "500" },
 		},

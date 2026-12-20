@@ -58,6 +58,21 @@ func NewS3Storage(cfg S3Config) (*S3Storage, error) {
 	}, nil
 }
 
+// Ping verifies the configured S3 bucket is reachable.
+func (s *S3Storage) Ping(ctx context.Context) error {
+	callCtx, cancel := context.WithTimeout(ctx, defaultS3CallTimeout)
+	defer cancel()
+
+	exists, err := s.client.BucketExists(callCtx, s.bucket)
+	if err != nil {
+		return fmt.Errorf("check s3 bucket: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("s3 bucket %q does not exist", s.bucket)
+	}
+	return nil
+}
+
 // Put uploads data under key with a bounded context timeout.
 func (s *S3Storage) Put(ctx context.Context, key, contentType string, data []byte) error {
 	if err := validateObjectKey(key); err != nil {

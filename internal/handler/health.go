@@ -19,12 +19,16 @@ type ReadinessPinger interface {
 
 // HealthHandler serves liveness and readiness probe endpoints.
 type HealthHandler struct {
-	pinger ReadinessPinger
+	pingers []ReadinessPinger
 }
 
 // NewHealthHandler constructs a HealthHandler using pinger for readiness checks.
-func NewHealthHandler(pinger ReadinessPinger) *HealthHandler {
-	return &HealthHandler{pinger: pinger}
+// Additional pingers (for example object storage) are checked as well; nil entries are treated as not ready.
+func NewHealthHandler(pinger ReadinessPinger, extra ...ReadinessPinger) *HealthHandler {
+	pingers := make([]ReadinessPinger, 0, 1+len(extra))
+	pingers = append(pingers, pinger)
+	pingers = append(pingers, extra...)
+	return &HealthHandler{pingers: pingers}
 }
 
 type statusPayload struct {
@@ -41,25 +45,26 @@ func (h *HealthHandler) Readyz(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), readinessPingTimeout)
 	defer cancel()
 
-	if h.pinger == nil {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorEnvelope{
-			Error: ErrorBody{
-				Code:    apperror.CodeInternal,
-				Message: "Service not ready",
-			},
-		})
-		return
-	}
-
-	if err := h.pinger.Ping(ctx); err != nil {
-		_ = c.Error(err)
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorEnvelope{
-			Error: ErrorBody{
-				Code:    apperror.CodeInternal,
-				Message: "Service not ready",
-			},
-		})
-		return
+	for _, pinger := range h.pingers {
+		if pinger == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorEnvelope{
+				Error: ErrorBody{
+					Code:    apperror.CodeInternal,
+					Message: "Service not ready",
+				},
+			})
+			return
+		}
+		if err := pinger.Ping(ctx); err != nil {
+			_ = c.Error(err)
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, ErrorEnvelope{
+				Error: ErrorBody{
+					Code:    apperror.CodeInternal,
+					Message: "Service not ready",
+				},
+			})
+			return
+		}
 	}
 
 	OK(c, statusPayload{Status: "ready"})

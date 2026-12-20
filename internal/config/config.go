@@ -218,9 +218,11 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 
 	cfg.OCRProvider = get("OCR_PROVIDER", OCRTesseract)
 	switch cfg.OCRProvider {
-	case OCRTesseract, OCRCloud, OCRClient:
+	case OCRTesseract, OCRClient:
+	case OCRCloud:
+		errs = append(errs, "OCR_PROVIDER=cloud is not implemented yet; use tesseract or client")
 	default:
-		errs = append(errs, fmt.Sprintf("OCR_PROVIDER must be one of tesseract, cloud, client (got %q)", cfg.OCRProvider))
+		errs = append(errs, fmt.Sprintf("OCR_PROVIDER must be one of tesseract, client (got %q)", cfg.OCRProvider))
 	}
 
 	cfg.LLMProvider = raw("LLM_PROVIDER")

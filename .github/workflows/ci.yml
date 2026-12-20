@@ -40,6 +40,9 @@ jobs:
           version: v2.15.0
           args: --timeout=5m
 
+      - name: Validate OpenAPI specification
+        run: make openapi-lint
+
       - name: Run unit and integration tests with race detector
         run: go test -v -race -tags=integration ./...
 

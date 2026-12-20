@@ -52,3 +52,24 @@ WHERE id = $1
   AND user_id = $2
 RETURNING id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
           extractor, raw_text, parsed, error_message, created_at, expires_at;
+
+-- name: ListExpiredReceipts :many
+SELECT id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
+       extractor, raw_text, parsed, error_message, created_at, expires_at
+FROM receipts
+WHERE status NOT IN ('confirmed', 'expired')
+  AND expires_at IS NOT NULL
+  AND expires_at <= sqlc.arg(now_utc)
+ORDER BY expires_at ASC
+LIMIT sqlc.arg(batch_limit);
+
+-- name: ExpireReceipt :one
+UPDATE receipts
+SET status = 'expired'
+WHERE id = $1
+  AND user_id = $2
+  AND status NOT IN ('confirmed', 'expired')
+  AND expires_at IS NOT NULL
+  AND expires_at <= sqlc.arg(now_utc)
+RETURNING id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
+          extractor, raw_text, parsed, error_message, created_at, expires_at;

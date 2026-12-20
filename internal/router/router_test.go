@@ -108,6 +108,41 @@ func TestHealthAndReadinessEndpoints(t *testing.T) {
 		require.NotContains(t, rec.Body.String(), "10.0.0.12")
 		require.JSONEq(t, `{"error":{"code":"INTERNAL","message":"Service not ready"}}`, rec.Body.String())
 	})
+
+	t.Run("GET /readyz returns 503 when storage ping fails even if DB is healthy", func(t *testing.T) {
+		t.Parallel()
+
+		r := router.New(router.Deps{
+			CORSAllowedOrigins: []string{"http://localhost:3000"},
+			HealthHandler: handler.NewHealthHandler(
+				fakePinger{},
+				fakePinger{err: errors.New("s3 bucket unreachable")},
+			),
+		})
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.NotContains(t, rec.Body.String(), "s3 bucket unreachable")
+		require.JSONEq(t, `{"error":{"code":"INTERNAL","message":"Service not ready"}}`, rec.Body.String())
+	})
+
+	t.Run("GET /readyz returns 503 when storage pinger is nil", func(t *testing.T) {
+		t.Parallel()
+
+		r := router.New(router.Deps{
+			CORSAllowedOrigins: []string{"http://localhost:3000"},
+			HealthHandler:      handler.NewHealthHandler(fakePinger{}, nil),
+		})
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
 }
 
 func TestMiddleware_CORSBodyLimitRecoverAndNotFound(t *testing.T) {

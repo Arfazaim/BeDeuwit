@@ -48,6 +48,28 @@ func (s *LocalStorage) resolvePath(key string) (string, error) {
 	return absTarget, nil
 }
 
+// Ping verifies the local storage root directory exists and is writable.
+func (s *LocalStorage) Ping(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Stat(s.baseDir)
+	if err != nil {
+		return fmt.Errorf("stat local storage dir: %w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("local storage root is not a directory")
+	}
+	probe, err := os.CreateTemp(s.baseDir, ".readyz-*")
+	if err != nil {
+		return fmt.Errorf("local storage dir not writable: %w", err)
+	}
+	probeName := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(probeName)
+	return nil
+}
+
 // Put writes data atomically under key on the local filesystem.
 func (s *LocalStorage) Put(ctx context.Context, key, _ string, data []byte) error {
 	if err := ctx.Err(); err != nil {

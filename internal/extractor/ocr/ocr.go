@@ -17,6 +17,9 @@ const tesseractTimeout = 10 * time.Second
 // ErrNoOCRText indicates no text could be extracted from the supplied receipt image.
 var ErrNoOCRText = errors.New("ocr produced empty text")
 
+// ErrCloudNotImplemented indicates the cloud OCR provider has no driver yet.
+var ErrCloudNotImplemented = errors.New("cloud ocr provider is not implemented")
+
 // Engine extracts plain UTF-8 text from sanitized receipt image bytes.
 type Engine interface {
 	Recognize(ctx context.Context, imageBytes []byte, clientText string) (text string, engineName string, err error)
@@ -44,6 +47,10 @@ func (e *ConfigurableEngine) Recognize(ctx context.Context, imageBytes []byte, c
 
 	if e.provider == "client" {
 		return "", "client", ErrNoOCRText
+	}
+
+	if e.provider == "cloud" {
+		return "", "cloud", ErrCloudNotImplemented
 	}
 
 	binPath, lookErr := exec.LookPath(e.binaryPath)

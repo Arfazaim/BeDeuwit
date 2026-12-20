@@ -150,7 +150,7 @@ func run() error {
 		Logger:             log,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
 		MaxBodyBytes:       router.DefaultMaxJSONBodyBytes,
-		HealthHandler:      handler.NewHealthHandler(pool),
+		HealthHandler:      handler.NewHealthHandler(pool, objStorage),
 		AuthHandler:        handler.NewAuthHandler(authSvc),
 		AccountHandler:     handler.NewAccountHandler(accountSvc),
 		CategoryHandler:    handler.NewCategoryHandler(categorySvc),
@@ -201,7 +201,13 @@ func run() error {
 	return nil
 }
 
-func initObjectStorage(cfg config.Config) (service.ReceiptObjectStorage, error) {
+// objectStorage combines receipt storage operations with a readiness ping.
+type objectStorage interface {
+	service.ReceiptObjectStorage
+	Ping(ctx context.Context) error
+}
+
+func initObjectStorage(cfg config.Config) (objectStorage, error) {
 	switch cfg.StorageDriver {
 	case config.StorageLocal:
 		return storage.NewLocalStorage(cfg.StorageLocalDir)

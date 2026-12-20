@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -100,4 +101,17 @@ func TestLocalStorage_PutGetDeleteAndPathTraversalDefense(t *testing.T) {
 	// Reject path traversal attempts
 	require.ErrorIs(t, store.Put(ctx, "../escape.png", "image/png", payload), storage.ErrInvalidKey)
 	require.ErrorIs(t, store.Put(ctx, "/etc/passwd", "image/png", payload), storage.ErrInvalidKey)
+}
+
+func TestLocalStorage_Ping(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	store, err := storage.NewLocalStorage(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.Ping(ctx))
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, store.Ping(canceled), context.Canceled)
 }
