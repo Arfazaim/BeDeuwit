@@ -90,5 +90,5 @@ vulncheck:
 
 ## Install required Go developer CLI tools into GOPATH/bin
 tools:
-	GOTOOLCHAIN=go1.27.4 go install golang.org/x/tools/cmd/goimports@latest
-	GOTOOLCHAIN=go1.27.4 go install golang.org/x/vuln/cmd/govulncheck@latest
+	GOTOOLCHAIN="$$(go env GOVERSION)" go install golang.org/x/tools/cmd/goimports@latest
+	GOTOOLCHAIN="$$(go env GOVERSION)" go install golang.org/x/vuln/cmd/govulncheck@latest
