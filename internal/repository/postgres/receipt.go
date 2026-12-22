@@ -122,6 +122,44 @@ func (r *ReceiptRepository) UpdateStatus(ctx context.Context, id, userID uuid.UU
 	return toEntityReceipt(row)
 }
 
+// ListExpired returns up to limit unconfirmed receipts whose expires_at is at or before nowUTC.
+func (r *ReceiptRepository) ListExpired(ctx context.Context, nowUTC time.Time, limit int32) ([]entity.Receipt, error) {
+	ts := nowUTC.UTC()
+	rows, err := r.queries(ctx).ListExpiredReceipts(ctx, sqlcgen.ListExpiredReceiptsParams{
+		NowUtc:     &ts,
+		BatchLimit: limit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list expired receipts: %w", err)
+	}
+	out := make([]entity.Receipt, len(rows))
+	for i, row := range rows {
+		rec, convErr := toEntityReceipt(row)
+		if convErr != nil {
+			return nil, convErr
+		}
+		out[i] = rec
+	}
+	return out, nil
+}
+
+// Expire transitions an unconfirmed expired receipt owned by userID to status 'expired'.
+func (r *ReceiptRepository) Expire(ctx context.Context, id, userID uuid.UUID, nowUTC time.Time) (entity.Receipt, error) {
+	ts := nowUTC.UTC()
+	row, err := r.queries(ctx).ExpireReceipt(ctx, sqlcgen.ExpireReceiptParams{
+		ID:     id,
+		UserID: userID,
+		NowUtc: &ts,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return entity.Receipt{}, fmt.Errorf("expire receipt: %w", entity.ErrNotFound)
+		}
+		return entity.Receipt{}, fmt.Errorf("expire receipt: %w", err)
+	}
+	return toEntityReceipt(row)
+}
+
 type jsonbField[T any] struct {
 	Value      T       `json:"value"`
 	Confidence float64 `json:"confidence"`

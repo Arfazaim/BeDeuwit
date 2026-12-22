@@ -61,6 +61,10 @@ WHERE id = $1
   AND user_id = $2
 RETURNING id, user_id, name, type, currency, opening_balance, balance, is_archived, created_at, updated_at;
 
+-- name: DeleteAccountsByUser :execrows
+DELETE FROM accounts
+WHERE user_id = $1;
+
 -- name: ReconcileAccountBalance :one
 SELECT
   a.balance AS stored_balance,

@@ -112,6 +112,19 @@ func (r *RefreshTokenRepository) RevokeAllForUser(ctx context.Context, userID uu
 	return nil
 }
 
+// DeleteExpired removes refresh tokens that are past expires_at or were revoked at or before revokedBefore.
+func (r *RefreshTokenRepository) DeleteExpired(ctx context.Context, nowUTC, revokedBefore time.Time) (int64, error) {
+	rb := revokedBefore.UTC()
+	n, err := r.queries(ctx).DeleteExpiredRefreshTokens(ctx, sqlcgen.DeleteExpiredRefreshTokensParams{
+		NowUtc:        nowUTC.UTC(),
+		RevokedBefore: &rb,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete expired refresh tokens: %w", err)
+	}
+	return n, nil
+}
+
 func toEntityRefreshToken(row sqlcgen.RefreshToken) entity.RefreshToken {
 	return entity.RefreshToken{
 		ID:        row.ID,

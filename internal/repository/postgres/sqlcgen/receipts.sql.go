@@ -85,6 +85,71 @@ func (q *Queries) CreateReceipt(ctx context.Context, arg CreateReceiptParams) (R
 	return i, err
 }
 
+const deleteReceiptsByUser = `-- name: DeleteReceiptsByUser :many
+DELETE FROM receipts
+WHERE user_id = $1
+RETURNING storage_key
+`
+
+func (q *Queries) DeleteReceiptsByUser(ctx context.Context, userID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteReceiptsByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var storage_key string
+		if err := rows.Scan(&storage_key); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expireReceipt = `-- name: ExpireReceipt :one
+UPDATE receipts
+SET status = 'expired'
+WHERE id = $1
+  AND user_id = $2
+  AND status NOT IN ('confirmed', 'expired')
+  AND expires_at IS NOT NULL
+  AND expires_at <= $3
+RETURNING id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
+          extractor, raw_text, parsed, error_message, created_at, expires_at
+`
+
+type ExpireReceiptParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+	NowUtc *time.Time
+}
+
+func (q *Queries) ExpireReceipt(ctx context.Context, arg ExpireReceiptParams) (Receipt, error) {
+	row := q.db.QueryRow(ctx, expireReceipt, arg.ID, arg.UserID, arg.NowUtc)
+	var i Receipt
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.StorageKey,
+		&i.ImageSha256,
+		&i.MimeType,
+		&i.SizeBytes,
+		&i.Status,
+		&i.Extractor,
+		&i.RawText,
+		&i.Parsed,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const getActiveReceiptBySHA256 = `-- name: GetActiveReceiptBySHA256 :one
 SELECT id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
        extractor, raw_text, parsed, error_message, created_at, expires_at
@@ -191,6 +256,56 @@ func (q *Queries) GetReceiptByIDForUpdate(ctx context.Context, arg GetReceiptByI
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const listExpiredReceipts = `-- name: ListExpiredReceipts :many
+SELECT id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
+       extractor, raw_text, parsed, error_message, created_at, expires_at
+FROM receipts
+WHERE status NOT IN ('confirmed', 'expired')
+  AND expires_at IS NOT NULL
+  AND expires_at <= $1
+ORDER BY expires_at ASC
+LIMIT $2
+`
+
+type ListExpiredReceiptsParams struct {
+	NowUtc     *time.Time
+	BatchLimit int32
+}
+
+func (q *Queries) ListExpiredReceipts(ctx context.Context, arg ListExpiredReceiptsParams) ([]Receipt, error) {
+	rows, err := q.db.Query(ctx, listExpiredReceipts, arg.NowUtc, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Receipt{}
+	for rows.Next() {
+		var i Receipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.StorageKey,
+			&i.ImageSha256,
+			&i.MimeType,
+			&i.SizeBytes,
+			&i.Status,
+			&i.Extractor,
+			&i.RawText,
+			&i.Parsed,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateReceiptStatus = `-- name: UpdateReceiptStatus :one

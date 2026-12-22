@@ -12,6 +12,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteMerchantRulesByUser = `-- name: DeleteMerchantRulesByUser :execrows
+DELETE FROM merchant_rules
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMerchantRulesByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMerchantRulesByUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getMerchantRuleByPattern = `-- name: GetMerchantRuleByPattern :one
 SELECT id, user_id, merchant_pattern, category_id, hit_count, updated_at
 FROM merchant_rules

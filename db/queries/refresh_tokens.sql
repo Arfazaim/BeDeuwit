@@ -47,3 +47,8 @@ UPDATE refresh_tokens
 SET revoked_at = $2
 WHERE user_id = $1
   AND revoked_at IS NULL;
+
+-- name: DeleteExpiredRefreshTokens :execrows
+DELETE FROM refresh_tokens
+WHERE expires_at <= sqlc.arg(now_utc)
+   OR (revoked_at IS NOT NULL AND revoked_at <= sqlc.arg(revoked_before));

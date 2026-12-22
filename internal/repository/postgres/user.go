@@ -76,6 +76,35 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (entity.User
 	return toEntityUser(row), nil
 }
 
+// PurgeByUserID permanently removes all rows owned by userID in foreign-key-safe order
+// and returns the receipt storage keys to delete from object storage after commit (UU PDP erasure).
+func (r *UserRepository) PurgeByUserID(ctx context.Context, userID uuid.UUID) ([]string, bool, error) {
+	q := r.queries(ctx)
+	uid := userID
+
+	if _, err := q.DeleteTransactionsByUser(ctx, userID); err != nil {
+		return nil, false, fmt.Errorf("purge user transactions: %w", err)
+	}
+	if _, err := q.DeleteMerchantRulesByUser(ctx, userID); err != nil {
+		return nil, false, fmt.Errorf("purge user merchant rules: %w", err)
+	}
+	storageKeys, err := q.DeleteReceiptsByUser(ctx, userID)
+	if err != nil {
+		return nil, false, fmt.Errorf("purge user receipts: %w", err)
+	}
+	if _, err := q.DeleteAccountsByUser(ctx, userID); err != nil {
+		return nil, false, fmt.Errorf("purge user accounts: %w", err)
+	}
+	if _, err := q.DeleteCategoriesByUser(ctx, &uid); err != nil {
+		return nil, false, fmt.Errorf("purge user categories: %w", err)
+	}
+	affected, err := q.DeleteUserByID(ctx, userID)
+	if err != nil {
+		return nil, false, fmt.Errorf("purge user: %w", err)
+	}
+	return storageKeys, affected > 0, nil
+}
+
 func toEntityUser(row sqlcgen.User) entity.User {
 	return entity.User{
 		ID:           row.ID,

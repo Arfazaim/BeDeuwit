@@ -64,6 +64,19 @@ func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) 
 	return i, err
 }
 
+const deleteCategoriesByUser = `-- name: DeleteCategoriesByUser :execrows
+DELETE FROM categories
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteCategoriesByUser(ctx context.Context, userID *uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCategoriesByUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUserCategory = `-- name: DeleteUserCategory :execrows
 DELETE FROM categories
 WHERE id = $1

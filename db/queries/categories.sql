@@ -39,3 +39,7 @@ RETURNING id, user_id, name, type, icon, color, created_at, updated_at;
 DELETE FROM categories
 WHERE id = $1
   AND user_id = $2;
+
+-- name: DeleteCategoriesByUser :execrows
+DELETE FROM categories
+WHERE user_id = $1;

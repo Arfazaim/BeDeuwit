@@ -73,3 +73,8 @@ WHERE id = $1
   AND expires_at <= sqlc.arg(now_utc)
 RETURNING id, user_id, storage_key, image_sha256, mime_type, size_bytes, status,
           extractor, raw_text, parsed, error_message, created_at, expires_at;
+
+-- name: DeleteReceiptsByUser :many
+DELETE FROM receipts
+WHERE user_id = $1
+RETURNING storage_key;

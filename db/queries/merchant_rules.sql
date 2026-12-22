@@ -27,3 +27,7 @@ SET category_id = EXCLUDED.category_id,
     hit_count = merchant_rules.hit_count + 1,
     updated_at = EXCLUDED.updated_at
 RETURNING id, user_id, merchant_pattern, category_id, hit_count, updated_at;
+
+-- name: DeleteMerchantRulesByUser :execrows
+DELETE FROM merchant_rules
+WHERE user_id = $1;

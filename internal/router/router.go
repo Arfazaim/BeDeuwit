@@ -25,6 +25,7 @@ type Deps struct {
 	MaxBodyBytes       int64
 	HealthHandler      *handler.HealthHandler
 	AuthHandler        *handler.AuthHandler
+	UserHandler        *handler.UserHandler
 	AccountHandler     *handler.AccountHandler
 	CategoryHandler    *handler.CategoryHandler
 	TransactionHandler *handler.TransactionHandler
@@ -87,6 +88,9 @@ func New(deps Deps) *gin.Engine {
 
 	if deps.AuthHandler != nil {
 		protected.GET("/me", deps.AuthHandler.Me)
+	}
+	if deps.UserHandler != nil {
+		protected.DELETE("/me", deps.UserHandler.DeleteMe)
 	}
 	if deps.AccountHandler != nil {
 		protected.GET("/accounts", deps.AccountHandler.List)

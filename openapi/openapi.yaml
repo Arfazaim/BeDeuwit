@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: BeDuwit API
   description: Personal money-tracking & receipt scanner backend API.
-  version: 0.6.0
+  version: 0.7.0
   license:
     name: Proprietary
     url: https://beduwit.id/license
@@ -205,6 +205,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserEnvelope"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    delete:
+      summary: Permanently delete the authenticated user account and all associated data (UU PDP erasure)
+      operationId: deleteCurrentUser
+      security:
+        - BearerAuth: []
+      tags:
+        - Users
+      responses:
+        "200":
+          description: User account and associated records deleted
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusEnvelope"
+              example:
+                data:
+                  status: deleted
         "401":
           $ref: "#/components/responses/UnauthenticatedError"
         "404":

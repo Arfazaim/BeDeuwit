@@ -22,3 +22,7 @@ SELECT id, email, password_hash, name, created_at, updated_at, deleted_at
 FROM users
 WHERE id = $1
   AND deleted_at IS NULL;
+
+-- name: DeleteUserByID :execrows
+DELETE FROM users
+WHERE id = $1;

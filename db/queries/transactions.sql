@@ -118,3 +118,7 @@ SET deleted_at = sqlc.arg(deleted_at),
 WHERE id = sqlc.arg(id)
   AND user_id = sqlc.arg(user_id)
   AND deleted_at IS NULL;
+
+-- name: DeleteTransactionsByUser :execrows
+DELETE FROM transactions
+WHERE user_id = $1;

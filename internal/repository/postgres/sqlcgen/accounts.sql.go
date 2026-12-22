@@ -106,6 +106,19 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 	return i, err
 }
 
+const deleteAccountsByUser = `-- name: DeleteAccountsByUser :execrows
+DELETE FROM accounts
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteAccountsByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccountsByUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAccountByID = `-- name: GetAccountByID :one
 SELECT id, user_id, name, type, currency, opening_balance, balance, is_archived, created_at, updated_at
 FROM accounts

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,6 +44,9 @@ const (
 	authEmailRateLimitPerMin = 5
 	scanUserRateLimitPerMin  = 10
 	rateLimitWindow          = time.Minute
+
+	retentionInterval   = time.Hour
+	retentionRunTimeout = 2 * time.Minute
 )
 
 func main() {
@@ -141,6 +145,14 @@ func run() error {
 		ReceiptTTL:    cfg.ReceiptTTL(),
 	})
 	reportSvc := service.NewReportService(reportRepo, sysClock)
+	userSvc := service.NewUserService(txMgr, userRepo, objStorage, log)
+	retentionSvc := service.NewRetentionService(service.RetentionServiceDeps{
+		Receipts:      receiptRepo,
+		RefreshTokens: refreshRepo,
+		Storage:       objStorage,
+		Clock:         sysClock,
+		Logger:        log,
+	})
 
 	ipLimiter := middleware.NewKeyRateLimiter(authIPRateLimitPerMin, rateLimitWindow, sysClock.Now)
 	emailLimiter := middleware.NewKeyRateLimiter(authEmailRateLimitPerMin, rateLimitWindow, sysClock.Now)
@@ -152,6 +164,7 @@ func run() error {
 		MaxBodyBytes:       router.DefaultMaxJSONBodyBytes,
 		HealthHandler:      handler.NewHealthHandler(pool, objStorage),
 		AuthHandler:        handler.NewAuthHandler(authSvc),
+		UserHandler:        handler.NewUserHandler(userSvc),
 		AccountHandler:     handler.NewAccountHandler(accountSvc),
 		CategoryHandler:    handler.NewCategoryHandler(categorySvc),
 		TransactionHandler: handler.NewTransactionHandler(transactionSvc),
@@ -172,6 +185,13 @@ func run() error {
 		MaxHeaderBytes:    maxHeaderBytes,
 	}
 
+	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		runRetentionWorker(ctx, log, retentionSvc)
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
 		log.Info("starting http server", slog.Any("config", cfg))
@@ -183,6 +203,8 @@ func run() error {
 
 	select {
 	case serveErr := <-errCh:
+		stop()
+		bgWG.Wait()
 		if serveErr != nil {
 			return fmt.Errorf("listen and serve: %w", serveErr)
 		}
@@ -194,11 +216,42 @@ func run() error {
 	defer cancel()
 
 	if shutdownErr := srv.Shutdown(shutdownCtx); shutdownErr != nil {
+		bgWG.Wait()
 		return fmt.Errorf("graceful shutdown: %w", shutdownErr)
 	}
 
+	bgWG.Wait()
 	log.Info("server stopped cleanly")
 	return nil
+}
+
+func runRetentionWorker(ctx context.Context, log *slog.Logger, svc *service.RetentionService) {
+	ticker := time.NewTicker(retentionInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runCtx, cancel := context.WithTimeout(ctx, retentionRunTimeout)
+			report, err := svc.RunOnce(runCtx)
+			cancel()
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					log.Error("retention cleanup failed", slog.String("error", err.Error()))
+				}
+				continue
+			}
+			if report.ExpiredReceipts > 0 || report.DeletedTokens > 0 || report.FailedReceipts > 0 {
+				log.Info("retention cleanup completed",
+					slog.Int("expired_receipts", report.ExpiredReceipts),
+					slog.Int("failed_receipts", report.FailedReceipts),
+					slog.Int64("deleted_tokens", report.DeletedTokens),
+				)
+			}
+		}
+	}
 }
 
 // objectStorage combines receipt storage operations with a readiness ping.

@@ -96,6 +96,19 @@ func (q *Queries) CreateTransaction(ctx context.Context, arg CreateTransactionPa
 	return i, err
 }
 
+const deleteTransactionsByUser = `-- name: DeleteTransactionsByUser :execrows
+DELETE FROM transactions
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteTransactionsByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTransactionsByUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTransactionByID = `-- name: GetTransactionByID :one
 SELECT id, user_id, account_id, category_id, type, amount, occurred_at,
        merchant, note, source, receipt_id, transfer_id, idempotency_key,
