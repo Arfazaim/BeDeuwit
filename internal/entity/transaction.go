@@ -58,11 +58,12 @@ func (t Transaction) SignedEffect() decimal.Decimal {
 	}
 }
 
-// Transfer groups the two linked legs created by an inter-account money transfer.
+// Transfer groups the linked legs created by an inter-account money transfer (plus optional fee expense leg).
 type Transfer struct {
 	TransferID uuid.UUID
 	OutLeg     Transaction
 	InLeg      Transaction
+	FeeLeg     *Transaction
 }
 
 // BalanceReconciliation compares an account's stored balance with opening_balance + sum(transactions).

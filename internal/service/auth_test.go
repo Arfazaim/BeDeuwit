@@ -82,6 +82,32 @@ func (r *memUserRepo) GetByID(_ context.Context, id uuid.UUID) (entity.User, err
 	return u, nil
 }
 
+func (r *memUserRepo) UpdateName(_ context.Context, id uuid.UUID, name string, updatedAt time.Time) (entity.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.byID[id]
+	if !ok || u.DeletedAt != nil {
+		return entity.User{}, entity.ErrNotFound
+	}
+	u.Name = name
+	u.UpdatedAt = updatedAt
+	r.byID[id] = u
+	return u, nil
+}
+
+func (r *memUserRepo) UpdatePasswordHash(_ context.Context, id uuid.UUID, passwordHash string, updatedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.byID[id]
+	if !ok || u.DeletedAt != nil {
+		return entity.ErrNotFound
+	}
+	u.PasswordHash = passwordHash
+	u.UpdatedAt = updatedAt
+	r.byID[id] = u
+	return nil
+}
+
 func (r *memUserRepo) softDelete(id uuid.UUID, ts time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -462,4 +488,62 @@ func TestAuthService_EdgeCasesAndValidationBranches(t *testing.T) {
 		_, err = h.svc.Refresh(ctx, service.RefreshInput{RefreshToken: dev2.Tokens.RefreshToken})
 		require.NoError(t, err)
 	})
+}
+
+func TestAuthService_UpdateProfileAndChangePassword(t *testing.T) {
+	t.Parallel()
+	h := newTestAuthHarness(t)
+	ctx := t.Context()
+
+	reg, err := h.svc.Register(ctx, service.RegisterInput{
+		Email:    "sari@example.com",
+		Password: "oldpassword1",
+		Name:     "Sari",
+	})
+	require.NoError(t, err)
+
+	// UpdateProfile trims and updates name, rejects empty/nil user
+	requireAppErrorCode(t, func() error {
+		_, e := h.svc.UpdateProfile(ctx, uuid.Nil, service.UpdateProfileInput{Name: "X"})
+		return e
+	}(), apperror.CodeUnauthenticated)
+
+	_, err = h.svc.UpdateProfile(ctx, reg.User.ID, service.UpdateProfileInput{Name: "   "})
+	requireAppErrorCode(t, err, apperror.CodeValidation)
+
+	updated, err := h.svc.UpdateProfile(ctx, reg.User.ID, service.UpdateProfileInput{Name: "  Sari Wijaya  "})
+	require.NoError(t, err)
+	require.Equal(t, "Sari Wijaya", updated.Name)
+
+	// ChangePassword rejects wrong current password, same password, and short password
+	requireAppErrorCode(t, h.svc.ChangePassword(ctx, reg.User.ID, service.ChangePasswordInput{
+		CurrentPassword: "wrongpassword",
+		NewPassword:     "newpassword1",
+	}), apperror.CodeUnauthenticated)
+
+	requireAppErrorCode(t, h.svc.ChangePassword(ctx, reg.User.ID, service.ChangePasswordInput{
+		CurrentPassword: "oldpassword1",
+		NewPassword:     "oldpassword1",
+	}), apperror.CodeValidation)
+
+	requireAppErrorCode(t, h.svc.ChangePassword(ctx, reg.User.ID, service.ChangePasswordInput{
+		CurrentPassword: "oldpassword1",
+		NewPassword:     "short",
+	}), apperror.CodeValidation)
+
+	// Valid password change updates credentials and revokes all refresh tokens
+	require.NoError(t, h.svc.ChangePassword(ctx, reg.User.ID, service.ChangePasswordInput{
+		CurrentPassword: "oldpassword1",
+		NewPassword:     "newpassword1",
+	}))
+
+	_, err = h.svc.Refresh(ctx, service.RefreshInput{RefreshToken: reg.Tokens.RefreshToken})
+	requireAppErrorCode(t, err, apperror.CodeUnauthenticated)
+
+	_, err = h.svc.Login(ctx, service.LoginInput{Email: "sari@example.com", Password: "oldpassword1"})
+	requireAppErrorCode(t, err, apperror.CodeUnauthenticated)
+
+	loginNew, err := h.svc.Login(ctx, service.LoginInput{Email: "sari@example.com", Password: "newpassword1"})
+	require.NoError(t, err)
+	require.Equal(t, "Sari Wijaya", loginNew.User.Name)
 }

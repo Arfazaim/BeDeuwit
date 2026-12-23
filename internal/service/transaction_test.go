@@ -556,6 +556,97 @@ func TestTransactionService_CRUDTransfersIdempotencyRollbackAndIsolation(t *test
 		require.Equal(t, "income", updatedTx.Type)
 		assertReconciled(t, store, userA)
 	})
+
+	t.Run("transfers with optional admin fee and account balance adjustment preserve reconciliation", func(t *testing.T) {
+		beforeBCA := store.accounts[accBCA].Balance
+		beforeGoPay := store.accounts[accGoPay].Balance
+
+		feeStr := "2500.00"
+		trFee, replayed, err := svc.CreateTransfer(ctx, userA, service.CreateTransferInput{
+			FromAccountID:  accBCA,
+			ToAccountID:    accGoPay,
+			Amount:         "100000.00",
+			Fee:            &feeStr,
+			FeeCategoryID:  &catExp,
+			OccurredAt:     now,
+			IdempotencyKey: "idem-tr-fee-1",
+		})
+		require.NoError(t, err)
+		require.False(t, replayed)
+		require.NotNil(t, trFee.FeeLeg)
+		require.Equal(t, "2500.00", trFee.FeeLeg.Amount.StringFixed(2))
+		require.Equal(t, entity.TransactionTypeExpense, trFee.FeeLeg.Type)
+		require.Equal(t, beforeBCA.Sub(decimal.RequireFromString("102500.00")).StringFixed(2), store.accounts[accBCA].Balance.StringFixed(2))
+		require.Equal(t, beforeGoPay.Add(decimal.RequireFromString("100000.00")).StringFixed(2), store.accounts[accGoPay].Balance.StringFixed(2))
+		assertReconciled(t, store, userA)
+
+		// Idempotent replay returns all 3 legs without double-charging
+		trReplay, replayed, err := svc.CreateTransfer(ctx, userA, service.CreateTransferInput{
+			FromAccountID:  accBCA,
+			ToAccountID:    accGoPay,
+			Amount:         "100000.00",
+			Fee:            &feeStr,
+			OccurredAt:     now,
+			IdempotencyKey: "idem-tr-fee-1",
+		})
+		require.NoError(t, err)
+		require.True(t, replayed)
+		require.NotNil(t, trReplay.FeeLeg)
+		require.Equal(t, trFee.FeeLeg.ID, trReplay.FeeLeg.ID)
+
+		// Patching the fee leg adjusts source account balance only
+		newFee := "1500.00"
+		updFee, err := svc.Update(ctx, userA, trFee.FeeLeg.ID, service.UpdateTransactionInput{Amount: &newFee})
+		require.NoError(t, err)
+		require.Equal(t, "1500.00", updFee.Amount.StringFixed(2))
+		require.Equal(t, beforeBCA.Sub(decimal.RequireFromString("101500.00")).StringFixed(2), store.accounts[accBCA].Balance.StringFixed(2))
+		assertReconciled(t, store, userA)
+
+		// Deleting any leg deletes out, in, and fee legs atomically and restores full balance
+		require.NoError(t, svc.Delete(ctx, userA, trFee.InLeg.ID))
+		require.Equal(t, beforeBCA.StringFixed(2), store.accounts[accBCA].Balance.StringFixed(2))
+		require.Equal(t, beforeGoPay.StringFixed(2), store.accounts[accGoPay].Balance.StringFixed(2))
+		_, err = svc.GetByID(ctx, userA, trFee.FeeLeg.ID)
+		requireAppErrorCode(t, err, apperror.CodeNotFound)
+		assertReconciled(t, store, userA)
+
+		// Reject fee_category_id without positive fee
+		zeroFee := "0.00"
+		_, _, err = svc.CreateTransfer(ctx, userA, service.CreateTransferInput{
+			FromAccountID: accBCA, ToAccountID: accGoPay, Amount: "10000.00",
+			Fee: &zeroFee, FeeCategoryID: &catExp, OccurredAt: now,
+		})
+		requireAppErrorCode(t, err, apperror.CodeValidation)
+
+		// Balance adjustment: downward -> expense, upward -> income, unchanged -> validation error
+		adjDown, adjReplayed, err := svc.AdjustBalance(ctx, userA, accGoPay, service.AdjustBalanceInput{
+			ActualBalance:  "120000.00",
+			IdempotencyKey: "idem-adj-1",
+		})
+		require.NoError(t, err)
+		require.False(t, adjReplayed)
+		if beforeGoPay.GreaterThan(decimal.RequireFromString("120000.00")) {
+			require.Equal(t, entity.TransactionTypeExpense, adjDown.Type)
+		} else {
+			require.Equal(t, entity.TransactionTypeIncome, adjDown.Type)
+		}
+		require.Equal(t, "120000.00", store.accounts[accGoPay].Balance.StringFixed(2))
+		assertReconciled(t, store, userA)
+
+		adjReplay, adjReplayed, err := svc.AdjustBalance(ctx, userA, accGoPay, service.AdjustBalanceInput{
+			ActualBalance:  "120000.00",
+			IdempotencyKey: "idem-adj-1",
+		})
+		require.NoError(t, err)
+		require.True(t, adjReplayed)
+		require.Equal(t, adjDown.ID, adjReplay.ID)
+
+		// Same balance -> VALIDATION_ERROR; archived account -> CONFLICT
+		_, _, err = svc.AdjustBalance(ctx, userA, accGoPay, service.AdjustBalanceInput{ActualBalance: "120000.00"})
+		requireAppErrorCode(t, err, apperror.CodeValidation)
+		_, _, err = svc.AdjustBalance(ctx, userA, accArchived, service.AdjustBalanceInput{ActualBalance: "100.00"})
+		requireAppErrorCode(t, err, apperror.CodeConflict)
+	})
 }
 
 func TestTransactionService_ConcurrentUpdatesAndPropertyInvariants(t *testing.T) {

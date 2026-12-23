@@ -21,35 +21,60 @@ type Registry struct {
 	generic    ProviderParser
 }
 
-// NewRegistry creates a Registry populated with BCA, Mandiri, BRI, GoPay, OVO, and generic parsers.
+// NewRegistry creates a Registry populated with Indonesian bank, e-wallet, QRIS, and generic parsers.
 func NewRegistry() *Registry {
 	// TODO(fixture): expand recipient/amount regexes only as additional anonymized real OCR fixtures
 	// for newer mobile banking / QRIS layouts are added under test/testdata/receipts/<provider>/.
 	providers := []ProviderParser{
 		labeledTransferParser{
 			provider:        entity.ProviderBCA,
-			recipientLabels: []string{"ke rekening", "nama penerima", "penerima", "ke"},
-			amountLabels:    []string{"total bayar", "nominal transfer", "nominal", "jumlah"},
+			recipientLabels: []string{"nama merchant", "ke rekening", "nama penerima", "penerima", "merchant", "ke"},
+			amountLabels:    []string{"total bayar", "total pembayaran", "nominal transfer", "nominal", "jumlah"},
 		},
 		labeledTransferParser{
 			provider:        entity.ProviderMandiri,
-			recipientLabels: []string{"penerima", "tujuan transfer", "kepada", "merchant"},
+			recipientLabels: []string{"nama merchant", "penerima", "tujuan transfer", "kepada", "merchant"},
 			amountLabels:    []string{"total transaksi", "nominal transfer", "total bayar", "nominal"},
 		},
 		labeledTransferParser{
 			provider:        entity.ProviderBRI,
-			recipientLabels: []string{"tujuan", "penerima", "nama penerima", "merchant"},
-			amountLabels:    []string{"total pembayaran", "nominal", "jumlah transfer", "total"},
+			recipientLabels: []string{"nama merchant", "tujuan", "penerima", "nama penerima", "merchant"},
+			amountLabels:    []string{"total pembayaran", "total bayar", "nominal", "jumlah transfer", "total"},
 		},
 		labeledTransferParser{
 			provider:        entity.ProviderGoPay,
-			recipientLabels: []string{"bayar ke", "penerima", "kepada", "merchant", "tujuan"},
+			recipientLabels: []string{"bayar ke", "nama merchant", "penerima", "kepada", "merchant", "tujuan"},
 			amountLabels:    []string{"total pembayaran", "total bayar", "nominal", "total"},
 		},
 		labeledTransferParser{
 			provider:        entity.ProviderOVO,
-			recipientLabels: []string{"merchant", "penerima", "kepada", "bayar ke", "tujuan"},
+			recipientLabels: []string{"nama merchant", "merchant", "penerima", "kepada", "bayar ke", "tujuan"},
 			amountLabels:    []string{"total bayar", "total pembayaran", "nominal", "total"},
+		},
+		labeledTransferParser{
+			provider:        entity.ProviderDANA,
+			recipientLabels: []string{"bayar ke", "kirim ke", "nama merchant", "penerima", "merchant", "tujuan"},
+			amountLabels:    []string{"total bayar", "total pembayaran", "nominal", "total"},
+		},
+		labeledTransferParser{
+			provider:        entity.ProviderShopeePay,
+			recipientLabels: []string{"nama merchant", "merchant", "bayar ke", "penerima", "tujuan"},
+			amountLabels:    []string{"total pembayaran", "total bayar", "nominal", "total"},
+		},
+		labeledTransferParser{
+			provider:        entity.ProviderJago,
+			recipientLabels: []string{"nama merchant", "penerima", "tujuan", "bayar ke", "merchant"},
+			amountLabels:    []string{"nominal transfer", "total bayar", "total pembayaran", "nominal"},
+		},
+		labeledTransferParser{
+			provider:        entity.ProviderSeaBank,
+			recipientLabels: []string{"ke rekening", "nama penerima", "penerima", "nama merchant", "merchant"},
+			amountLabels:    []string{"jumlah transfer", "nominal transfer", "total bayar", "nominal"},
+		},
+		labeledTransferParser{
+			provider:        entity.ProviderQRIS,
+			recipientLabels: []string{"nama merchant", "merchant", "pembayaran ke", "bayar ke", "penerima"},
+			amountLabels:    []string{"total bayar", "total pembayaran", "total transaksi", "nominal", "total"},
 		},
 	}
 
@@ -89,12 +114,40 @@ func Classify(rawText string) string {
 		return entity.ProviderGoPay
 	case strings.Contains(lower, "ovo"):
 		return entity.ProviderOVO
+	case strings.Contains(lower, "shopeepay") || strings.Contains(lower, "shopee pay"):
+		return entity.ProviderShopeePay
+	case strings.Contains(lower, "seabank") || strings.Contains(lower, "sea bank"):
+		return entity.ProviderSeaBank
+	case strings.Contains(lower, "bank jago") || strings.Contains(lower, "kantong jago") || hasExactLine(lower, "jago"):
+		return entity.ProviderJago
+	case isDANAReceipt(lower):
+		return entity.ProviderDANA
+	case strings.Contains(lower, "qris") || strings.Contains(lower, "nmid") || strings.Contains(lower, "merchant pan"):
+		return entity.ProviderQRIS
 	case strings.Contains(lower, "kasir") || strings.Contains(lower, "subtotal") ||
 		strings.Contains(lower, "grand total") || strings.Contains(lower, "kembalian") || strings.Contains(lower, "ppn"):
 		return entity.ProviderMerchant
 	default:
 		return entity.ProviderUnknown
 	}
+}
+
+func isDANAReceipt(lower string) bool {
+	if strings.Contains(lower, "transaksi dana") || strings.Contains(lower, "saldo dana") ||
+		strings.Contains(lower, "kirim ke dana") || strings.Contains(lower, "pembayaran dana") ||
+		strings.Contains(lower, "dana id") || strings.Contains(lower, "espay debit") {
+		return true
+	}
+	return hasExactLine(lower, "dana")
+}
+
+func hasExactLine(lowerText, target string) bool {
+	for _, line := range strings.Split(lowerText, "\n") {
+		if strings.TrimSpace(line) == target {
+			return true
+		}
+	}
+	return false
 }
 
 type labeledTransferParser struct {

@@ -71,6 +71,32 @@ func (s *stubUsers) GetByID(_ context.Context, id uuid.UUID) (entity.User, error
 	return u, nil
 }
 
+func (s *stubUsers) UpdateName(_ context.Context, id uuid.UUID, name string, updatedAt time.Time) (entity.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.rows[id]
+	if !ok || u.DeletedAt != nil {
+		return entity.User{}, entity.ErrNotFound
+	}
+	u.Name = name
+	u.UpdatedAt = updatedAt
+	s.rows[id] = u
+	return u, nil
+}
+
+func (s *stubUsers) UpdatePasswordHash(_ context.Context, id uuid.UUID, passwordHash string, updatedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.rows[id]
+	if !ok || u.DeletedAt != nil {
+		return entity.ErrNotFound
+	}
+	u.PasswordHash = passwordHash
+	u.UpdatedAt = updatedAt
+	s.rows[id] = u
+	return nil
+}
+
 type stubRefresh struct {
 	mu   sync.Mutex
 	rows map[uuid.UUID]entity.RefreshToken
@@ -255,8 +281,31 @@ func TestAuthEndpoints_EndToEndHTTPFlow(t *testing.T) {
 	revokedChildRec := doJSON(http.MethodPost, "/api/v1/auth/refresh", `{"refresh_token":"`+refEnv.Data.RefreshToken+`"}`, "")
 	require.Equal(t, http.StatusUnauthorized, revokedChildRec.Code)
 
-	// 6. Login + Logout (empty body revokes all sessions of user)
-	loginRec := doJSON(http.MethodPost, "/api/v1/auth/login", `{"email":"budi@example.com","password":"password123"}`, "")
+	// 6. PATCH /api/v1/me updates display name; POST /api/v1/me/password rotates credentials and revokes sessions
+	patchMe := doJSON(http.MethodPatch, "/api/v1/me", `{"name":"Budi Santoso"}`, regEnv.Data.AccessToken)
+	require.Equal(t, http.StatusOK, patchMe.Code)
+	require.Contains(t, patchMe.Body.String(), `"name":"Budi Santoso"`)
+
+	loginBeforePw := doJSON(http.MethodPost, "/api/v1/auth/login", `{"email":"budi@example.com","password":"password123"}`, "")
+	require.Equal(t, http.StatusOK, loginBeforePw.Code)
+	var pwEnv struct {
+		Data dto.AuthResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(loginBeforePw.Body.Bytes(), &pwEnv))
+
+	badPwRec := doJSON(http.MethodPost, "/api/v1/me/password", `{"current_password":"wrongpassword","new_password":"newpassword123"}`, pwEnv.Data.AccessToken)
+	require.Equal(t, http.StatusUnauthorized, badPwRec.Code)
+
+	okPwRec := doJSON(http.MethodPost, "/api/v1/me/password", `{"current_password":"password123","new_password":"newpassword123"}`, pwEnv.Data.AccessToken)
+	require.Equal(t, http.StatusOK, okPwRec.Code)
+	require.JSONEq(t, `{"data":{"status":"password_updated"}}`, okPwRec.Body.String())
+
+	// Refresh token issued before password change is revoked.
+	revokedAfterPw := doJSON(http.MethodPost, "/api/v1/auth/refresh", `{"refresh_token":"`+pwEnv.Data.RefreshToken+`"}`, "")
+	require.Equal(t, http.StatusUnauthorized, revokedAfterPw.Code)
+
+	// 7. Login with new password + Logout (empty body revokes all sessions of user)
+	loginRec := doJSON(http.MethodPost, "/api/v1/auth/login", `{"email":"budi@example.com","password":"newpassword123"}`, "")
 	require.Equal(t, http.StatusOK, loginRec.Code)
 	var loginEnv struct {
 		Data dto.AuthResponse `json:"data"`

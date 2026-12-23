@@ -202,12 +202,27 @@ func TestReceiptScanAndConfirmHTTPFlow_UploadLimitsRateLimitAndIsolation(t *test
 	require.Equal(t, "60000.00", *recEnv.Data.Draft.Amount.Value)
 	require.Equal(t, "500000.00", ledger.accs[accID].Balance.StringFixed(2))
 
-	// 2. User B cannot read User A's receipt (404 NOT_FOUND)
+	// 2. User B cannot read User A's receipt or image (404 NOT_FOUND); User A can read receipt image
 	getB := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/receipts/"+recEnv.Data.ReceiptID.String(), nil)
 	getB.Header.Set("Authorization", "Bearer "+tokB)
 	recB := httptest.NewRecorder()
 	srv.ServeHTTP(recB, getB)
 	require.Equal(t, http.StatusNotFound, recB.Code)
+
+	getImgB := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/receipts/"+recEnv.Data.ReceiptID.String()+"/image", nil)
+	getImgB.Header.Set("Authorization", "Bearer "+tokB)
+	recImgB := httptest.NewRecorder()
+	srv.ServeHTTP(recImgB, getImgB)
+	require.Equal(t, http.StatusNotFound, recImgB.Code)
+
+	getImgA := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/receipts/"+recEnv.Data.ReceiptID.String()+"/image", nil)
+	getImgA.Header.Set("Authorization", "Bearer "+tokA)
+	recImgA := httptest.NewRecorder()
+	srv.ServeHTTP(recImgA, getImgA)
+	require.Equal(t, http.StatusOK, recImgA.Code)
+	require.Equal(t, "image/png", recImgA.Header().Get("Content-Type"))
+	require.Equal(t, "nosniff", recImgA.Header().Get("X-Content-Type-Options"))
+	require.NotEmpty(t, recImgA.Body.Bytes())
 
 	// 3. Confirm receipt via POST /api/v1/transactions -> balance 440000.00, receipt status becomes "confirmed"
 	confirmBody := fmt.Sprintf(`{"account_id":%q,"category_id":%q,"receipt_id":%q,"type":"expense","amount":"60000.00","occurred_at":"2026-12-05T14:15:00Z","merchant":"WARUNG SATE PAK BUDI","source":"share"}`,

@@ -21,6 +21,7 @@ const defaultMaxUploadBytes int64 = 10 << 20
 type ReceiptUseCase interface {
 	Scan(ctx context.Context, userID uuid.UUID, in service.ScanReceiptInput) (entity.Receipt, error)
 	GetByID(ctx context.Context, userID, receiptID uuid.UUID) (entity.Receipt, error)
+	GetImage(ctx context.Context, userID, receiptID uuid.UUID) ([]byte, string, error)
 }
 
 // ReceiptHandler handles /api/v1/receipts endpoints.
@@ -124,4 +125,28 @@ func (h *ReceiptHandler) GetByID(c *gin.Context) {
 	}
 
 	OK(c, dto.NewReceiptResponse(rec))
+}
+
+// GetImage handles GET /api/v1/receipts/:id/image.
+func (h *ReceiptHandler) GetImage(c *gin.Context) {
+	userID, ok := AuthenticatedUserID(c)
+	if !ok {
+		RespondError(c, apperror.Unauthenticated("Authentication required"))
+		return
+	}
+
+	receiptID, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+
+	data, mimeType, err := h.receipts.GetImage(c.Request.Context(), userID, receiptID)
+	if err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, max-age=300")
+	c.Data(http.StatusOK, mimeType, data)
 }

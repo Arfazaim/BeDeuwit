@@ -152,6 +152,14 @@ func TestLoadFrom_ValidationErrors(t *testing.T) {
 			name:   "excessive MAX_UPLOAD_MB",
 			mutate: func(e map[string]string) { e["MAX_UPLOAD_MB"] = "500" },
 		},
+		{
+			name:   "invalid TRUSTED_PROXIES entry",
+			mutate: func(e map[string]string) { e["TRUSTED_PROXIES"] = "127.0.0.1,not-an-ip" },
+		},
+		{
+			name:   "invalid LLM_ENDPOINT scheme",
+			mutate: func(e map[string]string) { e["LLM_ENDPOINT"] = "ftp://example.com/v1" },
+		},
 	}
 
 	for _, tc := range tests {
@@ -200,6 +208,11 @@ func TestLoadFrom_ValidProductionWithS3(t *testing.T) {
 	env["S3_BUCKET"] = "beduwit-receipts"
 	env["S3_ACCESS_KEY"] = "AKIAIOSFODNN7EXAMPLE"
 	env["S3_SECRET_KEY"] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+	env["TRUSTED_PROXIES"] = "10.0.0.0/8, 192.168.1.10"
+	env["LLM_PROVIDER"] = "openai"
+	env["LLM_API_KEY"] = "test-llm-key"
+	env["LLM_ENDPOINT"] = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+	env["LLM_MODEL"] = "gemini-2.5-flash"
 
 	cfg, err := config.LoadFrom(mapLookup(env))
 	if err != nil {
@@ -207,5 +220,11 @@ func TestLoadFrom_ValidProductionWithS3(t *testing.T) {
 	}
 	if cfg.AppEnv != config.EnvProduction || cfg.StorageDriver != config.StorageS3 {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
+	}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != "10.0.0.0/8" || cfg.TrustedProxies[1] != "192.168.1.10" {
+		t.Fatalf("unexpected TrustedProxies: %v", cfg.TrustedProxies)
+	}
+	if cfg.LLMEndpoint == "" || cfg.LLMModel != "gemini-2.5-flash" {
+		t.Fatalf("unexpected LLM config: endpoint=%q model=%q", cfg.LLMEndpoint, cfg.LLMModel)
 	}
 }

@@ -59,11 +59,21 @@ type UpdateTransactionRequest struct {
 
 // CreateTransferRequest is the JSON body for POST /api/v1/transfers.
 type CreateTransferRequest struct {
-	FromAccountID uuid.UUID `json:"from_account_id" binding:"required"`
-	ToAccountID   uuid.UUID `json:"to_account_id" binding:"required"`
-	Amount        string    `json:"amount" binding:"required"`
-	OccurredAt    time.Time `json:"occurred_at" binding:"required"`
-	Note          *string   `json:"note" binding:"omitempty,max=1000"`
+	FromAccountID uuid.UUID  `json:"from_account_id" binding:"required"`
+	ToAccountID   uuid.UUID  `json:"to_account_id" binding:"required"`
+	Amount        string     `json:"amount" binding:"required"`
+	Fee           *string    `json:"fee"`
+	FeeCategoryID *uuid.UUID `json:"fee_category_id"`
+	OccurredAt    time.Time  `json:"occurred_at" binding:"required"`
+	Note          *string    `json:"note" binding:"omitempty,max=1000"`
+}
+
+// AdjustBalanceRequest is the JSON body for POST /api/v1/accounts/:id/adjust-balance.
+type AdjustBalanceRequest struct {
+	ActualBalance string     `json:"actual_balance" binding:"required"`
+	CategoryID    *uuid.UUID `json:"category_id"`
+	OccurredAt    *time.Time `json:"occurred_at"`
+	Note          *string    `json:"note" binding:"omitempty,max=1000"`
 }
 
 // TransactionResponse represents a transaction in API responses with string-formatted money.
@@ -83,11 +93,12 @@ type TransactionResponse struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
-// TransferResponse groups both legs created by POST /api/v1/transfers.
+// TransferResponse groups the legs created by POST /api/v1/transfers.
 type TransferResponse struct {
-	TransferID uuid.UUID           `json:"transfer_id"`
-	OutLeg     TransactionResponse `json:"out_leg"`
-	InLeg      TransactionResponse `json:"in_leg"`
+	TransferID uuid.UUID            `json:"transfer_id"`
+	OutLeg     TransactionResponse  `json:"out_leg"`
+	InLeg      TransactionResponse  `json:"in_leg"`
+	FeeLeg     *TransactionResponse `json:"fee_leg,omitempty"`
 }
 
 // CursorMeta carries cursor pagination metadata inside the standard response envelope.
@@ -125,9 +136,14 @@ func NewTransactionListResponse(items []entity.Transaction) []TransactionRespons
 
 // NewTransferResponse maps an entity.Transfer to TransferResponse.
 func NewTransferResponse(tr entity.Transfer) TransferResponse {
-	return TransferResponse{
+	resp := TransferResponse{
 		TransferID: tr.TransferID,
 		OutLeg:     NewTransactionResponse(tr.OutLeg),
 		InLeg:      NewTransactionResponse(tr.InLeg),
 	}
+	if tr.FeeLeg != nil {
+		feeResp := NewTransactionResponse(*tr.FeeLeg)
+		resp.FeeLeg = &feeResp
+	}
+	return resp
 }

@@ -1,0 +1,8 @@
+SeaBank
+Transfer Berhasil
+08 Des 2026 11:40:00 WIB
+Pengirim : AKUN SINTETIS
+Ke Rekening : MARTABAK MANIS 88
+Jumlah Transfer : Rp 75.000
+No. Transaksi : SB000000001
+

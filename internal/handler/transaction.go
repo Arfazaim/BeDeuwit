@@ -22,6 +22,7 @@ const HeaderIdempotencyKey = "Idempotency-Key"
 type TransactionUseCase interface {
 	Create(ctx context.Context, userID uuid.UUID, in service.CreateTransactionInput) (entity.Transaction, bool, error)
 	CreateTransfer(ctx context.Context, userID uuid.UUID, in service.CreateTransferInput) (entity.Transfer, bool, error)
+	AdjustBalance(ctx context.Context, userID, accountID uuid.UUID, in service.AdjustBalanceInput) (entity.Transaction, bool, error)
 	GetByID(ctx context.Context, userID, txID uuid.UUID) (entity.Transaction, error)
 	List(ctx context.Context, userID uuid.UUID, in service.ListTransactionsInput) (service.TransactionPage, error)
 	Update(ctx context.Context, userID, txID uuid.UUID, in service.UpdateTransactionInput) (entity.Transaction, error)
@@ -260,6 +261,8 @@ func (h *TransactionHandler) CreateTransfer(c *gin.Context) {
 		FromAccountID:  req.FromAccountID,
 		ToAccountID:    req.ToAccountID,
 		Amount:         req.Amount,
+		Fee:            req.Fee,
+		FeeCategoryID:  req.FeeCategoryID,
 		OccurredAt:     req.OccurredAt,
 		Note:           req.Note,
 		IdempotencyKey: c.GetHeader(HeaderIdempotencyKey),
@@ -270,6 +273,44 @@ func (h *TransactionHandler) CreateTransfer(c *gin.Context) {
 	}
 
 	resp := dto.NewTransferResponse(tr)
+	if replayed {
+		OK(c, resp)
+		return
+	}
+	Created(c, resp)
+}
+
+// AdjustBalance handles POST /api/v1/accounts/:id/adjust-balance.
+func (h *TransactionHandler) AdjustBalance(c *gin.Context) {
+	userID, ok := AuthenticatedUserID(c)
+	if !ok {
+		RespondError(c, apperror.Unauthenticated("Authentication required"))
+		return
+	}
+
+	accountID, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+
+	var req dto.AdjustBalanceRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+
+	tx, replayed, err := h.txs.AdjustBalance(c.Request.Context(), userID, accountID, service.AdjustBalanceInput{
+		ActualBalance:  req.ActualBalance,
+		CategoryID:     req.CategoryID,
+		OccurredAt:     req.OccurredAt,
+		Note:           req.Note,
+		IdempotencyKey: c.GetHeader(HeaderIdempotencyKey),
+	})
+	if err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	resp := dto.NewTransactionResponse(tx)
 	if replayed {
 		OK(c, resp)
 		return

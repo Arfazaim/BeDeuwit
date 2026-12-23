@@ -21,6 +21,7 @@ import (
 	"github.com/ilota/beduwit-api/internal/dto"
 	"github.com/ilota/beduwit-api/internal/entity"
 	"github.com/ilota/beduwit-api/internal/handler"
+	"github.com/ilota/beduwit-api/internal/middleware"
 	"github.com/ilota/beduwit-api/internal/router"
 	"github.com/ilota/beduwit-api/internal/service"
 )
@@ -274,6 +275,26 @@ func TestTransactionsAndTransfersHTTPFlow(t *testing.T) {
 	delRec := doReq(http.MethodDelete, "/api/v1/transactions/"+txEnv.Data.ID.String(), "", tokA, "")
 	require.Equal(t, http.StatusOK, delRec.Code)
 	require.Equal(t, "400000.00", ledger.accs[acc1].Balance.StringFixed(2))
+
+	// 8. POST /transfers with admin fee and POST /accounts/:id/adjust-balance
+	trFeeBody := fmt.Sprintf(`{"from_account_id":%q,"to_account_id":%q,"amount":"50000.00","fee":"2500.00","fee_category_id":%q,"occurred_at":"2026-12-03T10:10:00Z"}`, acc1, acc2, catExp)
+	trFeeRec := doReq(http.MethodPost, "/api/v1/transfers", trFeeBody, tokA, "tr-fee-http-1")
+	require.Equal(t, http.StatusCreated, trFeeRec.Code)
+	var trFeeEnv struct {
+		Data dto.TransferResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(trFeeRec.Body.Bytes(), &trFeeEnv))
+	require.NotNil(t, trFeeEnv.Data.FeeLeg)
+	require.Equal(t, "2500.00", trFeeEnv.Data.FeeLeg.Amount)
+	require.Equal(t, "347500.00", ledger.accs[acc1].Balance.StringFixed(2))
+	require.Equal(t, "250000.00", ledger.accs[acc2].Balance.StringFixed(2))
+
+	adjRec := doReq(http.MethodPost, "/api/v1/accounts/"+acc2.String()+"/adjust-balance", `{"actual_balance":"260000.00","note":"Cashback"}`, tokA, "adj-http-1")
+	require.Equal(t, http.StatusCreated, adjRec.Code)
+	require.Contains(t, adjRec.Body.String(), `"type":"income"`)
+	require.Contains(t, adjRec.Body.String(), `"amount":"10000.00"`)
+	require.Equal(t, "260000.00", ledger.accs[acc2].Balance.StringFixed(2))
+	require.Equal(t, http.StatusOK, doReq(http.MethodPost, "/api/v1/accounts/"+acc2.String()+"/adjust-balance", `{"actual_balance":"260000.00"}`, tokA, "adj-http-1").Code)
 }
 
 func TestRouter_UntrustedXForwardedForCannotBypassIPRateLimit(t *testing.T) {
@@ -302,4 +323,51 @@ func TestRouter_UntrustedXForwardedForCannotBypassIPRateLimit(t *testing.T) {
 	spoofRec := httptest.NewRecorder()
 	srv.ServeHTTP(spoofRec, spoofReq)
 	require.Equal(t, http.StatusTooManyRequests, spoofRec.Code)
+}
+
+func TestRouter_TrustedProxiesHonorsForwardedClientIPForRateLimit(t *testing.T) {
+	t.Parallel()
+
+	clk := &stubClock{now: time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)}
+	hasher, err := auth.NewPasswordHasher()
+	require.NoError(t, err)
+	jwtMgr, err := auth.NewJWTManager("router-proxy-secret-32-bytes!!!!", 15*time.Minute, clk.Now)
+	require.NoError(t, err)
+
+	svc := service.NewAuthService(service.AuthServiceDeps{
+		TxMgr:         stubTxMgr{},
+		Users:         &stubUsers{rows: make(map[uuid.UUID]entity.User)},
+		RefreshTokens: &stubRefresh{rows: make(map[uuid.UUID]entity.RefreshToken)},
+		Hasher:        hasher,
+		JWTIssuer:     jwtMgr,
+		RefreshCodec:  auth.NewRefreshTokenManager(),
+		Clock:         clk,
+		RefreshTTL:    720 * time.Hour,
+	})
+
+	ipLim := middleware.NewKeyRateLimiter(1, time.Minute, clk.Now)
+	srv := router.New(router.Deps{
+		CORSAllowedOrigins: []string{"http://localhost:3000"},
+		TrustedProxies:     []string{"10.0.0.0/8"},
+		AuthHandler:        handler.NewAuthHandler(svc),
+		TokenVerifier:      jwtMgr,
+		AuthRateLimiter:    middleware.AuthRateLimit(ipLim, nil),
+	})
+
+	sendViaProxy := func(clientIP, email string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(fmt.Sprintf(`{"email":%q,"password":"wrongpassword"}`, email)))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "10.0.0.5:443"
+		req.Header.Set("X-Forwarded-For", clientIP)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	require.Equal(t, http.StatusUnauthorized, sendViaProxy("203.0.113.10", "a@example.com"))
+	// Different forwarded client IP behind trusted proxy is NOT blocked by 203.0.113.10's limit.
+	require.Equal(t, http.StatusUnauthorized, sendViaProxy("203.0.113.11", "b@example.com"))
+	// Same forwarded client IP hits IP limit.
+	require.Equal(t, http.StatusTooManyRequests, sendViaProxy("203.0.113.10", "c@example.com"))
 }

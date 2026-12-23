@@ -18,13 +18,18 @@ const (
 
 // Canonical receipt provider identifiers.
 const (
-	ProviderBCA      = "bca"
-	ProviderMandiri  = "mandiri"
-	ProviderBRI      = "bri"
-	ProviderGoPay    = "gopay"
-	ProviderOVO      = "ovo"
-	ProviderMerchant = "merchant"
-	ProviderUnknown  = "unknown"
+	ProviderBCA       = "bca"
+	ProviderMandiri   = "mandiri"
+	ProviderBRI       = "bri"
+	ProviderGoPay     = "gopay"
+	ProviderOVO       = "ovo"
+	ProviderDANA      = "dana"
+	ProviderShopeePay = "shopeepay"
+	ProviderJago      = "jago"
+	ProviderSeaBank   = "seabank"
+	ProviderQRIS      = "qris"
+	ProviderMerchant  = "merchant"
+	ProviderUnknown   = "unknown"
 )
 
 // Field pairs an extracted value with a confidence score in the range [0, 1].

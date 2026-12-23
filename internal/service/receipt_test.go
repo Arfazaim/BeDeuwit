@@ -40,6 +40,16 @@ func (s *memObjStore) Put(_ context.Context, key, _ string, data []byte) error {
 	return nil
 }
 
+func (s *memObjStore) Get(_ context.Context, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, ok := s.files[key]
+	if !ok {
+		return nil, entity.ErrNotFound
+	}
+	return append([]byte(nil), data...), nil
+}
+
 func (s *memObjStore) Delete(_ context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,9 +262,16 @@ func TestReceiptService_ScanDedupConfirmAndMerchantRuleLearning(t *testing.T) {
 	require.Equal(t, scanned1.ID, dupScan.ID)
 	require.Equal(t, 1, objStore.puts)
 
-	// 3. User B cannot access or confirm User A's receipt (404 NOT_FOUND)
+	// 3. User B cannot access or confirm User A's receipt (404 NOT_FOUND); User A can fetch image bytes
 	_, err = recSvc.GetByID(ctx, userB, scanned1.ID)
 	requireAppErrorCode(t, err, apperror.CodeNotFound)
+	_, _, err = recSvc.GetImage(ctx, userB, scanned1.ID)
+	requireAppErrorCode(t, err, apperror.CodeNotFound)
+
+	imgData, mimeType, err := recSvc.GetImage(ctx, userA, scanned1.ID)
+	require.NoError(t, err)
+	require.Equal(t, "image/png", mimeType)
+	require.NotEmpty(t, imgData)
 
 	// 4. Confirming scanned1 via POST /transactions with custom category "Ngopi Harian"
 	// updates balance, sets receipt status='confirmed', and learns merchant_rules!
@@ -300,9 +317,11 @@ func TestReceiptService_ScanDedupConfirmAndMerchantRuleLearning(t *testing.T) {
 	_, err = recSvc.Scan(ctx, userA, service.ScanReceiptInput{ImageBytes: img3, ClientOCRText: ""})
 	requireAppErrorCode(t, err, apperror.CodeReceiptUnprocessable)
 
-	// 7. Unconfirmed receipt reports expired status once TTL elapses
+	// 7. Unconfirmed receipt reports expired status once TTL elapses and image retrieval returns 404
 	clk.Advance(73 * time.Hour)
 	expiredView, err := recSvc.GetByID(ctx, userA, scanned2.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.ReceiptStatusExpired, expiredView.Status)
+	_, _, err = recSvc.GetImage(ctx, userA, scanned2.ID)
+	requireAppErrorCode(t, err, apperror.CodeNotFound)
 }

@@ -130,7 +130,18 @@ type CreateTransferInput struct {
 	FromAccountID  uuid.UUID
 	ToAccountID    uuid.UUID
 	Amount         string
+	Fee            *string
+	FeeCategoryID  *uuid.UUID
 	OccurredAt     time.Time
+	Note           *string
+	IdempotencyKey string
+}
+
+// AdjustBalanceInput carries fields for POST /api/v1/accounts/:id/adjust-balance.
+type AdjustBalanceInput struct {
+	ActualBalance  string
+	CategoryID     *uuid.UUID
+	OccurredAt     *time.Time
 	Note           *string
 	IdempotencyKey string
 }
@@ -269,6 +280,7 @@ func (s *TransactionService) Create(ctx context.Context, userID uuid.UUID, in Cr
 }
 
 // CreateTransfer moves money between two same-currency accounts owned by userID in one atomic DB transaction.
+// When an optional positive fee is provided, an expense transaction linked via transfer_id is recorded on from_account_id.
 func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUID, in CreateTransferInput) (entity.Transfer, bool, error) {
 	if userID == uuid.Nil {
 		return entity.Transfer{}, false, apperror.Unauthenticated("Authentication required")
@@ -288,6 +300,18 @@ func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUI
 	if amtIssue != "" {
 		issues = append(issues, apperror.FieldIssue{Field: "amount", Issue: amtIssue})
 	}
+	fee := decimal.Zero
+	if in.Fee != nil && strings.TrimSpace(*in.Fee) != "" {
+		parsedFee, feeIssue := parseMoney(*in.Fee, true)
+		if feeIssue != "" {
+			issues = append(issues, apperror.FieldIssue{Field: "fee", Issue: feeIssue})
+		} else {
+			fee = parsedFee
+		}
+	}
+	if in.FeeCategoryID != nil && !fee.IsPositive() {
+		issues = append(issues, apperror.FieldIssue{Field: "fee_category_id", Issue: "requires fee greater than 0"})
+	}
 	if in.OccurredAt.IsZero() {
 		issues = append(issues, apperror.FieldIssue{Field: "occurred_at", Issue: "is required"})
 	}
@@ -306,6 +330,12 @@ func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUI
 	if idemKey != nil {
 		if existing, found, err := s.lookupTransferIdempotency(ctx, userID, *idemKey); err != nil || found {
 			return existing, found, err
+		}
+	}
+
+	if fee.IsPositive() {
+		if err := s.validateCategoryForDirection(ctx, userID, in.FeeCategoryID, entity.TransactionTypeExpense); err != nil {
+			return entity.Transfer{}, false, err
 		}
 	}
 
@@ -368,7 +398,32 @@ func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUI
 			return apperror.Internal(inErr)
 		}
 
-		if _, err := s.accounts.UpdateBalance(txCtx, fromAcc.ID, userID, fromAcc.Balance.Sub(amount), now); err != nil {
+		var feeLegPtr *entity.Transaction
+		totalOut := amount
+		if fee.IsPositive() {
+			feeNote := "Biaya transfer"
+			feeLeg, feeErr := s.txs.Create(txCtx, entity.Transaction{
+				ID:         newID(),
+				UserID:     userID,
+				AccountID:  fromAcc.ID,
+				CategoryID: in.FeeCategoryID,
+				Type:       entity.TransactionTypeExpense,
+				Amount:     fee,
+				OccurredAt: occurredUTC,
+				Note:       &feeNote,
+				Source:     entity.TransactionSourceManual,
+				TransferID: &transferID,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			})
+			if feeErr != nil {
+				return mapRepoErr(feeErr, "Referenced category not found", "Duplicate transfer fee")
+			}
+			feeLegPtr = &feeLeg
+			totalOut = totalOut.Add(fee)
+		}
+
+		if _, err := s.accounts.UpdateBalance(txCtx, fromAcc.ID, userID, fromAcc.Balance.Sub(totalOut), now); err != nil {
 			return apperror.Internal(err)
 		}
 		if _, err := s.accounts.UpdateBalance(txCtx, toAcc.ID, userID, toAcc.Balance.Add(amount), now); err != nil {
@@ -379,6 +434,7 @@ func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUI
 			TransferID: transferID,
 			OutLeg:     outLeg,
 			InLeg:      inLeg,
+			FeeLeg:     feeLegPtr,
 		}
 		return nil
 	})
@@ -390,6 +446,115 @@ func (s *TransactionService) CreateTransfer(ctx context.Context, userID uuid.UUI
 	}
 
 	return result, false, nil
+}
+
+// AdjustBalance creates an atomic income or expense transaction matching the delta between actual_balance and current balance.
+func (s *TransactionService) AdjustBalance(ctx context.Context, userID, accountID uuid.UUID, in AdjustBalanceInput) (entity.Transaction, bool, error) {
+	if userID == uuid.Nil {
+		return entity.Transaction{}, false, apperror.Unauthenticated("Authentication required")
+	}
+
+	var issues []apperror.FieldIssue
+	if accountID == uuid.Nil {
+		issues = append(issues, apperror.FieldIssue{Field: "id", Issue: "must be a valid UUID"})
+	}
+	actualBalance, balIssue := parseMoney(in.ActualBalance, true)
+	if balIssue != "" {
+		issues = append(issues, apperror.FieldIssue{Field: "actual_balance", Issue: balIssue})
+	}
+	if in.OccurredAt != nil && in.OccurredAt.IsZero() {
+		issues = append(issues, apperror.FieldIssue{Field: "occurred_at", Issue: "must not be empty"})
+	}
+	note, noteIssue := normalizeOptionalText(in.Note, maxNoteRunes)
+	if noteIssue != "" {
+		issues = append(issues, apperror.FieldIssue{Field: "note", Issue: noteIssue})
+	}
+	idemKey, idemIssue := normalizeIdempotencyKey(in.IdempotencyKey)
+	if idemIssue != "" {
+		issues = append(issues, apperror.FieldIssue{Field: "idempotency_key", Issue: idemIssue})
+	}
+	if len(issues) > 0 {
+		return entity.Transaction{}, false, apperror.Validation("Invalid balance adjustment request", issues...)
+	}
+
+	if idemKey != nil {
+		if existing, found, err := s.lookupNonTransferIdempotency(ctx, userID, *idemKey); err != nil || found {
+			return existing, found, err
+		}
+	}
+
+	now := s.clock.Now().UTC()
+	occurredAt := now
+	if in.OccurredAt != nil {
+		occurredAt = in.OccurredAt.UTC()
+	}
+	if note == nil {
+		defaultNote := "Penyesuaian saldo"
+		note = &defaultNote
+	}
+
+	var created entity.Transaction
+	err := s.txMgr.WithinTx(ctx, func(txCtx context.Context) error {
+		acc, accErr := s.accounts.GetByIDForUpdate(txCtx, accountID, userID)
+		if accErr != nil {
+			return mapRepoErr(accErr, "Account not found", "")
+		}
+		if acc.IsArchived {
+			return apperror.Conflict("Cannot adjust balance of an archived account")
+		}
+
+		delta := actualBalance.Sub(acc.Balance)
+		if delta.IsZero() {
+			return apperror.Validation(
+				"Invalid balance adjustment request",
+				apperror.FieldIssue{Field: "actual_balance", Issue: "must differ from current balance"},
+			)
+		}
+
+		txType := entity.TransactionTypeExpense
+		if delta.IsPositive() {
+			txType = entity.TransactionTypeIncome
+		}
+		if err := s.validateCategoryForDirection(txCtx, userID, in.CategoryID, txType); err != nil {
+			return err
+		}
+
+		txRow, createErr := s.txs.Create(txCtx, entity.Transaction{
+			ID:             newID(),
+			UserID:         userID,
+			AccountID:      acc.ID,
+			CategoryID:     in.CategoryID,
+			Type:           txType,
+			Amount:         delta.Abs(),
+			OccurredAt:     occurredAt,
+			Note:           note,
+			Source:         entity.TransactionSourceManual,
+			IdempotencyKey: idemKey,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		})
+		if createErr != nil {
+			if idemKey != nil && errors.Is(createErr, entity.ErrConflict) {
+				return errIdempotencyRace
+			}
+			return mapRepoErr(createErr, "Referenced account or category not found", "Duplicate adjustment")
+		}
+
+		if _, balErr := s.accounts.UpdateBalance(txCtx, acc.ID, userID, actualBalance, now); balErr != nil {
+			return apperror.Internal(balErr)
+		}
+
+		created = txRow
+		return nil
+	})
+	if err != nil {
+		if idemKey != nil && errors.Is(err, errIdempotencyRace) {
+			return s.lookupNonTransferIdempotency(ctx, userID, *idemKey)
+		}
+		return entity.Transaction{}, false, err
+	}
+
+	return created, false, nil
 }
 
 // GetByID fetches an active transaction owned by userID.
@@ -560,7 +725,7 @@ func (s *TransactionService) Delete(ctx context.Context, userID, txID uuid.UUID)
 			if legErr != nil {
 				return apperror.Internal(legErr)
 			}
-			outLeg, inLeg, pairErr := splitTransferLegs(legs)
+			outLeg, inLeg, feeLeg, pairErr := splitTransferLegs(legs)
 			if pairErr != nil {
 				return pairErr
 			}
@@ -570,7 +735,11 @@ func (s *TransactionService) Delete(ctx context.Context, userID, txID uuid.UUID)
 				return lockErr
 			}
 
-			if _, err := s.accounts.UpdateBalance(txCtx, outAcc.ID, userID, outAcc.Balance.Add(outLeg.Amount), now); err != nil {
+			outRestore := outLeg.Amount
+			if feeLeg != nil {
+				outRestore = outRestore.Add(feeLeg.Amount)
+			}
+			if _, err := s.accounts.UpdateBalance(txCtx, outAcc.ID, userID, outAcc.Balance.Add(outRestore), now); err != nil {
 				return apperror.Internal(err)
 			}
 			if _, err := s.accounts.UpdateBalance(txCtx, inAcc.ID, userID, inAcc.Balance.Sub(inLeg.Amount), now); err != nil {
@@ -581,6 +750,11 @@ func (s *TransactionService) Delete(ctx context.Context, userID, txID uuid.UUID)
 			}
 			if err := s.txs.SoftDelete(txCtx, inLeg.ID, userID, now); err != nil {
 				return apperror.Internal(err)
+			}
+			if feeLeg != nil {
+				if err := s.txs.SoftDelete(txCtx, feeLeg.ID, userID, now); err != nil {
+					return apperror.Internal(err)
+				}
 			}
 			return nil
 		}
@@ -719,17 +893,22 @@ func (s *TransactionService) updateTransferLegs(
 	if in.Type != nil {
 		issues = append(issues, apperror.FieldIssue{Field: "type", Issue: "cannot be changed on a transfer transaction"})
 	}
-	if in.CategoryID != nil || in.ClearCategory {
-		issues = append(issues, apperror.FieldIssue{Field: "category_id", Issue: "transfers cannot have a category"})
-	}
 
 	legs, err := s.txs.ListByTransferIDForUpdate(ctx, userID, *target.TransferID)
 	if err != nil {
 		return entity.Transaction{}, apperror.Internal(err)
 	}
-	outLeg, inLeg, pairErr := splitTransferLegs(legs)
+	outLeg, inLeg, feeLeg, pairErr := splitTransferLegs(legs)
 	if pairErr != nil {
 		return entity.Transaction{}, pairErr
+	}
+
+	if feeLeg != nil && target.ID == feeLeg.ID {
+		return s.updateTransferFeeLeg(ctx, userID, *feeLeg, in, issues, now)
+	}
+
+	if in.CategoryID != nil || in.ClearCategory {
+		issues = append(issues, apperror.FieldIssue{Field: "category_id", Issue: "transfers cannot have a category"})
 	}
 
 	newAmount := outLeg.Amount
@@ -814,6 +993,79 @@ func (s *TransactionService) updateTransferLegs(
 		return savedIn, nil
 	}
 	return savedOut, nil
+}
+
+func (s *TransactionService) updateTransferFeeLeg(
+	ctx context.Context,
+	userID uuid.UUID,
+	feeLeg entity.Transaction,
+	in UpdateTransactionInput,
+	issues []apperror.FieldIssue,
+	now time.Time,
+) (entity.Transaction, error) {
+	next := feeLeg
+	if in.Amount != nil {
+		amt, issue := parseMoney(*in.Amount, false)
+		if issue != "" {
+			issues = append(issues, apperror.FieldIssue{Field: "amount", Issue: issue})
+		} else {
+			next.Amount = amt
+		}
+	}
+	if in.OccurredAt != nil {
+		if in.OccurredAt.IsZero() {
+			issues = append(issues, apperror.FieldIssue{Field: "occurred_at", Issue: "must not be empty"})
+		} else {
+			next.OccurredAt = in.OccurredAt.UTC()
+		}
+	}
+	if in.ClearCategory {
+		next.CategoryID = nil
+	} else if in.CategoryID != nil {
+		cid := *in.CategoryID
+		next.CategoryID = &cid
+	}
+	if in.Merchant != nil {
+		m, issue := normalizeOptionalText(in.Merchant, maxMerchantRunes)
+		if issue != "" {
+			issues = append(issues, apperror.FieldIssue{Field: "merchant", Issue: issue})
+		} else {
+			next.Merchant = m
+		}
+	}
+	if in.Note != nil {
+		n, issue := normalizeOptionalText(in.Note, maxNoteRunes)
+		if issue != "" {
+			issues = append(issues, apperror.FieldIssue{Field: "note", Issue: issue})
+		} else {
+			next.Note = n
+		}
+	}
+	if len(issues) > 0 {
+		return entity.Transaction{}, apperror.Validation("Invalid transfer fee update request", issues...)
+	}
+
+	if err := s.validateCategoryForDirection(ctx, userID, next.CategoryID, entity.TransactionTypeExpense); err != nil {
+		return entity.Transaction{}, err
+	}
+
+	delta := next.Amount.Sub(feeLeg.Amount)
+	if !delta.IsZero() {
+		acc, lockErr := s.accounts.GetByIDForUpdate(ctx, feeLeg.AccountID, userID)
+		if lockErr != nil {
+			return entity.Transaction{}, mapRepoErr(lockErr, "Account not found", "")
+		}
+		if _, err := s.accounts.UpdateBalance(ctx, acc.ID, userID, acc.Balance.Sub(delta), now); err != nil {
+			return entity.Transaction{}, apperror.Internal(err)
+		}
+	}
+
+	next.UpdatedAt = now
+	saved, err := s.txs.Update(ctx, next)
+	if err != nil {
+		return entity.Transaction{}, apperror.Internal(err)
+	}
+	return saved, nil
 }
 
 // lockTwoAccounts acquires FOR UPDATE locks in deterministic UUID byte order to eliminate deadlocks (AGENTS.md §5.6).
@@ -914,7 +1166,7 @@ func (s *TransactionService) lookupTransferIdempotency(ctx context.Context, user
 	if err != nil {
 		return entity.Transfer{}, false, apperror.Internal(err)
 	}
-	outLeg, inLeg, pairErr := splitTransferLegs(legs)
+	outLeg, inLeg, feeLeg, pairErr := splitTransferLegs(legs)
 	if pairErr != nil {
 		return entity.Transfer{}, false, pairErr
 	}
@@ -922,25 +1174,43 @@ func (s *TransactionService) lookupTransferIdempotency(ctx context.Context, user
 		TransferID: *existing.TransferID,
 		OutLeg:     outLeg,
 		InLeg:      inLeg,
+		FeeLeg:     feeLeg,
 	}, true, nil
 }
 
-func splitTransferLegs(legs []entity.Transaction) (outLeg, inLeg entity.Transaction, err error) {
-	if len(legs) != 2 {
-		return entity.Transaction{}, entity.Transaction{}, apperror.Internal(fmt.Errorf("expected 2 transfer legs, got %d", len(legs)))
+func splitTransferLegs(legs []entity.Transaction) (outLeg, inLeg entity.Transaction, feeLeg *entity.Transaction, err error) {
+	if len(legs) < 2 || len(legs) > 3 {
+		return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(fmt.Errorf("expected 2 or 3 transfer legs, got %d", len(legs)))
 	}
 	for _, l := range legs {
 		switch l.Type {
 		case entity.TransactionTypeTransferOut:
+			if outLeg.ID != uuid.Nil {
+				return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(errors.New("duplicate transfer_out leg"))
+			}
 			outLeg = l
 		case entity.TransactionTypeTransferIn:
+			if inLeg.ID != uuid.Nil {
+				return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(errors.New("duplicate transfer_in leg"))
+			}
 			inLeg = l
+		case entity.TransactionTypeExpense:
+			if feeLeg != nil {
+				return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(errors.New("duplicate transfer fee leg"))
+			}
+			copied := l
+			feeLeg = &copied
+		default:
+			return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(fmt.Errorf("unexpected transfer leg type %q", l.Type))
 		}
 	}
 	if outLeg.ID == uuid.Nil || inLeg.ID == uuid.Nil {
-		return entity.Transaction{}, entity.Transaction{}, apperror.Internal(errors.New("corrupt transfer legs"))
+		return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(errors.New("corrupt transfer legs"))
 	}
-	return outLeg, inLeg, nil
+	if feeLeg != nil && feeLeg.AccountID != outLeg.AccountID {
+		return entity.Transaction{}, entity.Transaction{}, nil, apperror.Internal(errors.New("transfer fee leg account mismatch"))
+	}
+	return outLeg, inLeg, feeLeg, nil
 }
 
 func (s *TransactionService) confirmReceiptForTransaction(

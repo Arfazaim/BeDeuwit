@@ -1,0 +1,8 @@
+Bank Jago
+Transfer Berhasil
+07 Des 2026 08:15:00 WIB
+Dari : Kantong Utama Sintetis
+Penerima : BAKMI JAYA MAKMUR
+Nominal Transfer : Rp 55.000
+Biaya Admin : Rp 0
+

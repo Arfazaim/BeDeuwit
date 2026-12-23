@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -54,6 +55,7 @@ type Config struct {
 	RefreshTokenTTL time.Duration
 
 	CORSAllowedOrigins []string
+	TrustedProxies     []string
 
 	StorageDriver   string
 	StorageLocalDir string
@@ -66,6 +68,8 @@ type Config struct {
 	OCRProvider     string
 	LLMProvider     string
 	LLMAPIKey       string
+	LLMEndpoint     string
+	LLMModel        string
 	ReceiptTTLHours int
 }
 
@@ -183,6 +187,22 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 		}
 	}
 
+	if proxiesRaw := raw("TRUSTED_PROXIES"); proxiesRaw != "" {
+		for _, part := range strings.Split(proxiesRaw, ",") {
+			proxy := strings.TrimSpace(part)
+			if proxy == "" {
+				continue
+			}
+			if net.ParseIP(proxy) == nil {
+				if _, _, err := net.ParseCIDR(proxy); err != nil {
+					errs = append(errs, fmt.Sprintf("TRUSTED_PROXIES contains invalid IP or CIDR %q", part))
+					continue
+				}
+			}
+			cfg.TrustedProxies = append(cfg.TrustedProxies, proxy)
+		}
+	}
+
 	cfg.StorageDriver = get("STORAGE_DRIVER", StorageLocal)
 	cfg.StorageLocalDir = get("STORAGE_LOCAL_DIR", "./.data/uploads")
 	cfg.S3Endpoint = raw("S3_ENDPOINT")
@@ -227,8 +247,15 @@ func LoadFrom(lookup LookupFunc) (Config, error) {
 
 	cfg.LLMProvider = raw("LLM_PROVIDER")
 	cfg.LLMAPIKey = raw("LLM_API_KEY")
+	cfg.LLMEndpoint = raw("LLM_ENDPOINT")
+	cfg.LLMModel = raw("LLM_MODEL")
 	if cfg.LLMProvider != "" && cfg.LLMAPIKey == "" {
 		errs = append(errs, "LLM_API_KEY is required when LLM_PROVIDER is set")
+	}
+	if cfg.LLMEndpoint != "" {
+		if u, err := url.Parse(cfg.LLMEndpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, "LLM_ENDPOINT must be a valid http:// or https:// URL")
+		}
 	}
 
 	receiptTTLStr := get("RECEIPT_TTL_HOURS", "72")
@@ -266,5 +293,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Int64("max_upload_mb", c.MaxUploadMB),
 		slog.String("ocr_provider", c.OCRProvider),
 		slog.Bool("llm_enabled", c.LLMProvider != ""),
+		slog.String("llm_model", c.LLMModel),
+		slog.Int("trusted_proxies_count", len(c.TrustedProxies)),
 	)
 }

@@ -88,6 +88,8 @@ func New(deps Deps) *gin.Engine {
 
 	if deps.AuthHandler != nil {
 		protected.GET("/me", deps.AuthHandler.Me)
+		protected.PATCH("/me", deps.AuthHandler.UpdateMe)
+		protected.POST("/me/password", deps.AuthHandler.ChangePassword)
 	}
 	if deps.UserHandler != nil {
 		protected.DELETE("/me", deps.UserHandler.DeleteMe)
@@ -112,6 +114,7 @@ func New(deps Deps) *gin.Engine {
 		protected.PATCH("/transactions/:id", deps.TransactionHandler.Update)
 		protected.DELETE("/transactions/:id", deps.TransactionHandler.Delete)
 		protected.POST("/transfers", deps.TransactionHandler.CreateTransfer)
+		protected.POST("/accounts/:id/adjust-balance", deps.TransactionHandler.AdjustBalance)
 	}
 	if deps.ReceiptHandler != nil {
 		if deps.ScanRateLimiter != nil {
@@ -120,6 +123,7 @@ func New(deps Deps) *gin.Engine {
 			protected.POST("/receipts/scan", deps.ReceiptHandler.Scan)
 		}
 		protected.GET("/receipts/:id", deps.ReceiptHandler.GetByID)
+		protected.GET("/receipts/:id/image", deps.ReceiptHandler.GetImage)
 	}
 	if deps.ReportHandler != nil {
 		protected.GET("/reports/summary", deps.ReportHandler.Summary)

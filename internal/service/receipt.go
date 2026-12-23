@@ -18,9 +18,10 @@ type ReceiptImageSanitizer interface {
 	Sanitize(raw []byte) (cleanBytes []byte, mimeType, ext, originalSHA256 string, err error)
 }
 
-// ReceiptObjectStorage persists and deletes sanitized receipt images.
+// ReceiptObjectStorage persists, retrieves, and deletes sanitized receipt images.
 type ReceiptObjectStorage interface {
 	Put(ctx context.Context, key, contentType string, data []byte) error
+	Get(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 }
 
@@ -178,6 +179,33 @@ func (s *ReceiptService) GetByID(ctx context.Context, userID, receiptID uuid.UUI
 		rec.Status = entity.ReceiptStatusExpired
 	}
 	return rec, nil
+}
+
+// GetImage returns the stored sanitized receipt image bytes and MIME type for an active/confirmed receipt owned by userID.
+func (s *ReceiptService) GetImage(ctx context.Context, userID, receiptID uuid.UUID) ([]byte, string, error) {
+	if userID == uuid.Nil {
+		return nil, "", apperror.Unauthenticated("Authentication required")
+	}
+	rec, err := s.receipts.GetByID(ctx, receiptID, userID)
+	if err != nil {
+		return nil, "", mapRepoErr(err, "Receipt not found", "")
+	}
+
+	now := s.clock.Now().UTC()
+	if rec.Status == entity.ReceiptStatusExpired || (rec.Status != entity.ReceiptStatusConfirmed && rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt)) {
+		return nil, "", apperror.NotFound("Receipt image not found")
+	}
+
+	data, err := s.storage.Get(ctx, rec.StorageKey)
+	if err != nil {
+		return nil, "", mapRepoErr(err, "Receipt image not found", "")
+	}
+
+	mimeType := rec.MIMEType
+	if mimeType != "image/jpeg" && mimeType != "image/png" {
+		mimeType = "application/octet-stream"
+	}
+	return data, mimeType, nil
 }
 
 func (s *ReceiptService) suggestCategory(ctx context.Context, userID uuid.UUID, draft *entity.ReceiptDraft) {

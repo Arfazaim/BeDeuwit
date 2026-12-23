@@ -32,6 +32,17 @@ type LogoutRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// UpdateProfileRequest is the JSON body for PATCH /api/v1/me.
+type UpdateProfileRequest struct {
+	Name string `json:"name" binding:"required,max=100"`
+}
+
+// ChangePasswordRequest is the JSON body for POST /api/v1/me/password.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password" binding:"required,max=128"`
+	NewPassword     string `json:"new_password" binding:"required,min=8,max=128"`
+}
+
 // UserResponse exposes safe public user fields (never password hashes).
 type UserResponse struct {
 	ID        uuid.UUID `json:"id"`

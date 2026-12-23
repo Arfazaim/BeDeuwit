@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: BeDuwit API
   description: Personal money-tracking & receipt scanner backend API.
-  version: 0.7.0
+  version: 0.8.0
   license:
     name: Proprietary
     url: https://beduwit.id/license
@@ -209,6 +209,35 @@ paths:
           $ref: "#/components/responses/UnauthenticatedError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+    patch:
+      summary: Update current authenticated user profile
+      operationId: updateCurrentUser
+      security:
+        - BearerAuth: []
+      tags:
+        - Users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: Updated user profile
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
     delete:
       summary: Permanently delete the authenticated user account and all associated data (UU PDP erasure)
       operationId: deleteCurrentUser
@@ -229,6 +258,39 @@ paths:
               example:
                 data:
                   status: deleted
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+  /api/v1/me/password:
+    post:
+      summary: Change current user password and revoke existing refresh sessions
+      operationId: changeCurrentUserPassword
+      security:
+        - BearerAuth: []
+      tags:
+        - Users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password updated and active refresh token families revoked
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusEnvelope"
+              example:
+                data:
+                  status: password_updated
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/UnauthenticatedError"
         "404":
@@ -371,6 +433,51 @@ paths:
           $ref: "#/components/responses/UnauthenticatedError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+  /api/v1/accounts/{id}/adjust-balance:
+    parameters:
+      - $ref: "#/components/parameters/ResourceID"
+    post:
+      summary: Adjust account balance to match real balance by recording an atomic adjustment transaction
+      operationId: adjustAccountBalance
+      security:
+        - BearerAuth: []
+      tags:
+        - Accounts
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdjustBalanceRequest"
+      responses:
+        "200":
+          description: Idempotent replay of an already-recorded balance adjustment
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "201":
+          description: Adjustment transaction created and account balance updated
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
   /api/v1/categories:
     get:
       summary: List system default and user-owned categories
@@ -803,6 +910,37 @@ paths:
           $ref: "#/components/responses/UnauthenticatedError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+  /api/v1/receipts/{id}/image:
+    parameters:
+      - $ref: "#/components/parameters/ResourceID"
+    get:
+      summary: Download the sanitized stored image of a scanned receipt
+      operationId: getReceiptImage
+      security:
+        - BearerAuth: []
+      tags:
+        - Receipts
+      responses:
+        "200":
+          description: Sanitized receipt image bytes
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthenticatedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
   /api/v1/reports/summary:
     get:
       summary: Get income, expense, net cashflow, and breakdowns per category and account
@@ -1061,9 +1199,35 @@ components:
           format: uuid
         amount:
           $ref: "#/components/schemas/MoneyAmount"
+        fee:
+          $ref: "#/components/schemas/MoneyAmount"
+          nullable: true
+        fee_category_id:
+          type: string
+          format: uuid
+          nullable: true
         occurred_at:
           type: string
           format: date-time
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
+    AdjustBalanceRequest:
+      type: object
+      required:
+        - actual_balance
+      properties:
+        actual_balance:
+          $ref: "#/components/schemas/MoneyAmount"
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
         note:
           type: string
           nullable: true
@@ -1138,6 +1302,9 @@ components:
           $ref: "#/components/schemas/TransactionResponse"
         in_leg:
           $ref: "#/components/schemas/TransactionResponse"
+        fee_leg:
+          $ref: "#/components/schemas/TransactionResponse"
+          nullable: true
     CursorMeta:
       type: object
       required:
@@ -1180,6 +1347,11 @@ components:
         - bri
         - gopay
         - ovo
+        - dana
+        - shopeepay
+        - jago
+        - seabank
+        - qris
         - merchant
         - unknown
     ReceiptStatus:
@@ -1629,6 +1801,30 @@ components:
       properties:
         refresh_token:
           type: string
+    UpdateProfileRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    ChangePasswordRequest:
+      type: object
+      required:
+        - current_password
+        - new_password
+      properties:
+        current_password:
+          type: string
+          format: password
+          maxLength: 128
+        new_password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
     UserResponse:
       type: object
       required:

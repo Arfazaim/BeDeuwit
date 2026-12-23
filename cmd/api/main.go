@@ -110,6 +110,8 @@ func run() error {
 		llm.NewFallbackExtractor(llm.Config{
 			Provider: cfg.LLMProvider,
 			APIKey:   cfg.LLMAPIKey,
+			Endpoint: cfg.LLMEndpoint,
+			Model:    cfg.LLMModel,
 		}),
 	)
 
@@ -161,6 +163,7 @@ func run() error {
 	engine := router.New(router.Deps{
 		Logger:             log,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
+		TrustedProxies:     cfg.TrustedProxies,
 		MaxBodyBytes:       router.DefaultMaxJSONBodyBytes,
 		HealthHandler:      handler.NewHealthHandler(pool, objStorage),
 		AuthHandler:        handler.NewAuthHandler(authSvc),

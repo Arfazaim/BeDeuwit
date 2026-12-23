@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -74,6 +75,38 @@ func (r *UserRepository) GetByID(ctx context.Context, id uuid.UUID) (entity.User
 		return entity.User{}, fmt.Errorf("get user by id: %w", err)
 	}
 	return toEntityUser(row), nil
+}
+
+// UpdateName updates the display name of an active user by ID.
+func (r *UserRepository) UpdateName(ctx context.Context, id uuid.UUID, name string, updatedAt time.Time) (entity.User, error) {
+	row, err := r.queries(ctx).UpdateUserName(ctx, sqlcgen.UpdateUserNameParams{
+		Name:      name,
+		UpdatedAt: updatedAt,
+		ID:        id,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return entity.User{}, fmt.Errorf("update user name: %w", entity.ErrNotFound)
+		}
+		return entity.User{}, fmt.Errorf("update user name: %w", err)
+	}
+	return toEntityUser(row), nil
+}
+
+// UpdatePasswordHash replaces the password hash of an active user by ID.
+func (r *UserRepository) UpdatePasswordHash(ctx context.Context, id uuid.UUID, passwordHash string, updatedAt time.Time) error {
+	affected, err := r.queries(ctx).UpdateUserPasswordHash(ctx, sqlcgen.UpdateUserPasswordHashParams{
+		PasswordHash: passwordHash,
+		UpdatedAt:    updatedAt,
+		ID:           id,
+	})
+	if err != nil {
+		return fmt.Errorf("update user password hash: %w", err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("update user password hash: %w", entity.ErrNotFound)
+	}
+	return nil
 }
 
 // PurgeByUserID permanently removes all rows owned by userID in foreign-key-safe order

@@ -21,6 +21,8 @@ type AuthUseCase interface {
 	Refresh(ctx context.Context, in service.RefreshInput) (entity.TokenPair, error)
 	Logout(ctx context.Context, userID uuid.UUID, rawRefreshToken string) error
 	GetCurrentUser(ctx context.Context, userID uuid.UUID) (entity.User, error)
+	UpdateProfile(ctx context.Context, userID uuid.UUID, in service.UpdateProfileInput) (entity.User, error)
+	ChangePassword(ctx context.Context, userID uuid.UUID, in service.ChangePasswordInput) error
 }
 
 // AuthHandler handles HTTP endpoints for registration, login, token rotation, logout, and /me.
@@ -132,4 +134,52 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	}
 
 	OK(c, dto.NewUserResponse(user))
+}
+
+// UpdateMe handles PATCH /api/v1/me.
+func (h *AuthHandler) UpdateMe(c *gin.Context) {
+	userID, ok := AuthenticatedUserID(c)
+	if !ok {
+		RespondError(c, apperror.Unauthenticated("Authentication required"))
+		return
+	}
+
+	var req dto.UpdateProfileRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+
+	user, err := h.auth.UpdateProfile(c.Request.Context(), userID, service.UpdateProfileInput{
+		Name: req.Name,
+	})
+	if err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	OK(c, dto.NewUserResponse(user))
+}
+
+// ChangePassword handles POST /api/v1/me/password.
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	userID, ok := AuthenticatedUserID(c)
+	if !ok {
+		RespondError(c, apperror.Unauthenticated("Authentication required"))
+		return
+	}
+
+	var req dto.ChangePasswordRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+
+	if err := h.auth.ChangePassword(c.Request.Context(), userID, service.ChangePasswordInput{
+		CurrentPassword: req.CurrentPassword,
+		NewPassword:     req.NewPassword,
+	}); err != nil {
+		RespondError(c, err)
+		return
+	}
+
+	OK(c, statusPayload{Status: "password_updated"})
 }

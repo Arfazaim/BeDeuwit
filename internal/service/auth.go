@@ -27,6 +27,8 @@ type UserRepository interface {
 	Create(ctx context.Context, user entity.User) (entity.User, error)
 	GetByEmail(ctx context.Context, email string) (entity.User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (entity.User, error)
+	UpdateName(ctx context.Context, id uuid.UUID, name string, updatedAt time.Time) (entity.User, error)
+	UpdatePasswordHash(ctx context.Context, id uuid.UUID, passwordHash string, updatedAt time.Time) error
 }
 
 // RefreshTokenRepository defines refresh token persistence operations consumed by AuthService.
@@ -114,6 +116,17 @@ type LoginInput struct {
 type RefreshInput struct {
 	RefreshToken string
 	UserAgent    string
+}
+
+// UpdateProfileInput carries mutable user profile fields for PATCH /api/v1/me.
+type UpdateProfileInput struct {
+	Name string
+}
+
+// ChangePasswordInput carries current and replacement passwords for POST /api/v1/me/password.
+type ChangePasswordInput struct {
+	CurrentPassword string
+	NewPassword     string
 }
 
 // Register creates a new user account and issues an initial access + refresh token pair atomically.
@@ -400,6 +413,95 @@ func (s *AuthService) GetCurrentUser(ctx context.Context, userID uuid.UUID) (ent
 		return entity.User{}, apperror.Internal(err)
 	}
 	return user, nil
+}
+
+// UpdateProfile updates mutable profile fields (currently display name) of the authenticated user.
+func (s *AuthService) UpdateProfile(ctx context.Context, userID uuid.UUID, in UpdateProfileInput) (entity.User, error) {
+	if userID == uuid.Nil {
+		return entity.User{}, apperror.Unauthenticated("Authentication required")
+	}
+
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return entity.User{}, apperror.Validation(
+			"Invalid profile update request",
+			apperror.FieldIssue{Field: "name", Issue: "is required"},
+		)
+	}
+	if utf8.RuneCountInString(name) > maxNameRunes {
+		return entity.User{}, apperror.Validation(
+			"Invalid profile update request",
+			apperror.FieldIssue{Field: "name", Issue: fmt.Sprintf("must not exceed %d characters", maxNameRunes)},
+		)
+	}
+
+	updated, err := s.users.UpdateName(ctx, userID, name, s.clock.Now().UTC())
+	if err != nil {
+		if errors.Is(err, entity.ErrNotFound) {
+			return entity.User{}, apperror.NotFound("User not found")
+		}
+		return entity.User{}, apperror.Internal(err)
+	}
+	return updated, nil
+}
+
+// ChangePassword verifies current_password, replaces the password hash, and revokes all refresh token sessions atomically.
+func (s *AuthService) ChangePassword(ctx context.Context, userID uuid.UUID, in ChangePasswordInput) error {
+	if userID == uuid.Nil {
+		return apperror.Unauthenticated("Authentication required")
+	}
+
+	var issues []apperror.FieldIssue
+	if in.CurrentPassword == "" {
+		issues = append(issues, apperror.FieldIssue{Field: "current_password", Issue: "is required"})
+	} else if len(in.CurrentPassword) > maxPasswordBytes {
+		issues = append(issues, apperror.FieldIssue{Field: "current_password", Issue: fmt.Sprintf("must not exceed %d bytes", maxPasswordBytes)})
+	}
+	if utf8.RuneCountInString(in.NewPassword) < minPasswordRunes {
+		issues = append(issues, apperror.FieldIssue{Field: "new_password", Issue: fmt.Sprintf("must be at least %d characters", minPasswordRunes)})
+	} else if len(in.NewPassword) > maxPasswordBytes {
+		issues = append(issues, apperror.FieldIssue{Field: "new_password", Issue: fmt.Sprintf("must not exceed %d bytes", maxPasswordBytes)})
+	} else if in.CurrentPassword != "" && in.NewPassword == in.CurrentPassword {
+		issues = append(issues, apperror.FieldIssue{Field: "new_password", Issue: "must be different from current_password"})
+	}
+	if len(issues) > 0 {
+		return apperror.Validation("Invalid password change request", issues...)
+	}
+
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, entity.ErrNotFound) {
+			return apperror.NotFound("User not found")
+		}
+		return apperror.Internal(err)
+	}
+
+	ok, err := s.hasher.Verify(in.CurrentPassword, user.PasswordHash)
+	if err != nil {
+		return apperror.Internal(fmt.Errorf("verify password: %w", err))
+	}
+	if !ok {
+		return apperror.Unauthenticated("Current password is incorrect")
+	}
+
+	newHash, err := s.hasher.Hash(in.NewPassword)
+	if err != nil {
+		return apperror.Internal(fmt.Errorf("hash password: %w", err))
+	}
+
+	now := s.clock.Now().UTC()
+	return s.txMgr.WithinTx(ctx, func(txCtx context.Context) error {
+		if err := s.users.UpdatePasswordHash(txCtx, userID, newHash, now); err != nil {
+			if errors.Is(err, entity.ErrNotFound) {
+				return apperror.NotFound("User not found")
+			}
+			return apperror.Internal(err)
+		}
+		if err := s.tokens.RevokeAllForUser(txCtx, userID, now); err != nil {
+			return apperror.Internal(err)
+		}
+		return nil
+	})
 }
 
 func normalizeEmail(s string) string {
